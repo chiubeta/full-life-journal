@@ -1,0 +1,98 @@
+/* 全新生活日誌：01 清新葉綠（已填＝實線框，未填＝虛線框；圓形＋按鈕；倒梯形水杯） */
+:root{--green:#2e7d4f;--green-d:#1d5a37;--mint:#6fc39a;--line:#b9d6c3;--solid:#8fc4a3;--bg:#f3f8f4;--ink:#17251c;--soft:#5b6b60;--track:#e3eee6;--red:#b3261e}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC",system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;overflow-x:clip}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:default;opacity:.4}
+:focus-visible{outline:3px solid #f2b705;outline-offset:2px}
+h1,h2{margin:0;line-height:1.2}
+h2{font-size:17px}
+
+.hero{background:var(--green);color:#fff;padding:22px 20px 16px;border-radius:0 0 28px 28px}
+.hero .small{font-size:14px;opacity:.9}
+.hero h1{font-size:28px;margin:4px 0 12px}
+.hero-row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.pill{background:#fff;color:var(--green);font-weight:700;font-size:14px;padding:4px 14px;border-radius:999px}
+.count{font-size:14px}.count b{font-size:18px}
+.daynav{display:flex;gap:8px;margin-top:14px}
+.daynav button{flex:1;min-height:44px;border-radius:12px;border:1.5px solid rgba(255,255,255,.55);background:transparent;color:#fff;font-size:15px}
+.daynav button:disabled{opacity:.35}
+
+.wrap{max-width:560px;margin:0 auto;padding:10px 16px 40px;display:flex;flex-direction:column;gap:12px}
+.card{background:#fff;border-radius:18px;padding:16px}
+.row-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.row-card{display:flex;align-items:center;gap:12px}
+.grow{flex:1}
+.hint{font-size:13px;color:var(--soft);margin:2px 0 0}
+.accent{color:var(--green);font-weight:700}
+.status{min-height:20px;margin:0;font-size:13px;color:var(--soft);text-align:right}
+.status.fail{color:var(--red);cursor:pointer;text-decoration:underline}
+.foot{text-align:center;font-size:12px;color:var(--soft);margin:8px 0 0}
+
+.field{display:block;margin-top:10px;border:0;padding:0}
+.field>span,.field>legend{display:block;font-size:14px;color:var(--soft);margin-bottom:4px;padding:0}
+.field.inline{display:flex;align-items:center;gap:10px}.field.inline>span{margin:0}
+input[type=text],input:not([type]),input[type=number],input[type=date],input[type=time],textarea{width:100%;min-height:44px;border:1.5px solid var(--line);border-radius:12px;padding:9px 12px;background:#fff;font-size:16px}
+textarea{resize:vertical;margin-top:8px;line-height:1.5}
+.field textarea{margin-top:0}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.segs{display:flex;gap:8px;flex-wrap:wrap}
+.seg{flex:1}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg span{display:flex;align-items:center;justify-content:center;min-height:44px;border:1.5px solid var(--line);border-radius:12px;background:#fff}
+.seg input:checked+span{background:var(--green);border-color:var(--green);color:#fff;font-weight:700}
+.seg input:focus-visible+span{outline:3px solid #f2b705;outline-offset:2px}
+
+.btn{min-height:44px;padding:0 18px;border-radius:14px;border:0;background:var(--green);color:#fff;font-weight:700}
+.btn.big{width:100%;min-height:52px;font-size:17px;margin-top:16px}
+.btn.wide{width:100%;min-height:50px;margin-top:10px;font-size:16px}
+.btn.ghost{background:#fff;color:var(--green);border:1.5px solid var(--line)}
+.actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+.link{border:0;background:none;color:var(--green);font-weight:700;min-height:44px;min-width:44px;padding:0 6px}
+
+.round{width:40px;height:40px;flex:none;border-radius:50%;border:1.5px solid var(--line);background:#fff;color:var(--green);display:grid;place-items:center;padding:0}
+.round.on{border:0;background:var(--green);color:#fff}
+.round svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round}
+
+.cups{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;margin-top:8px}
+.cup{border:0;background:none;padding:2px 0;min-height:44px}
+.cup svg{display:block;width:100%;height:40px}
+.cup .glass{fill:none;stroke:var(--line);stroke-width:2;stroke-linejoin:round}
+.cup .water{fill:var(--mint)}
+.cup.full .glass{stroke:var(--green)}
+
+.check{width:44px;height:44px;flex:none;border-radius:12px;border:2px dashed var(--line);background:#fff;color:#fff;font-size:22px;font-weight:700}
+.check.on{border:0;background:var(--green)}
+
+.meals{display:flex;flex-direction:column;gap:10px}
+.meal{background:#fff;border:1.5px dashed var(--line);border-radius:16px;padding:12px 14px;display:flex;align-items:center;gap:12px}
+.meal.done{border-style:solid;border-color:var(--solid)}
+.meal.editing{display:block;border:2px solid var(--green)}
+.meal .food{margin-top:2px}
+.tip{font-size:13px;color:var(--green);margin-top:4px}
+
+.tally{display:flex;align-items:center;gap:10px;margin-top:12px}
+.tl{display:flex;justify-content:space-between;gap:8px;font-size:15px}
+.bar{height:6px;background:var(--track);border-radius:6px;margin-top:5px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--green);border-radius:6px}
+.num{width:22px;text-align:center;font-size:18px}
+
+.exlist{list-style:none;margin:10px 0 0;padding:0}
+.exlist li{display:flex;align-items:center;gap:8px;border:1.5px solid var(--solid);border-radius:12px;padding:4px 4px 4px 12px;margin-top:8px}
+.tag{font-size:13px;background:var(--track);color:var(--green-d);border-radius:999px;padding:2px 10px;flex:none}
+.exform{border:2px solid var(--green);border-radius:14px;padding:12px;margin-top:10px}
+
+.moods{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.mood{min-height:44px;padding:0 16px;border-radius:999px;border:1.5px solid var(--line);background:#fff}
+.mood.on{border-color:var(--green);background:var(--green);color:#fff;font-weight:700}
+
+.center{min-height:80vh;display:grid;place-items:center;padding:20px}
+.msg{text-align:center;max-width:420px}
+.msg h2{font-size:22px;margin:4px 0 8px}
+.lead{margin:0}
+.err{color:var(--red);min-height:1.5em;margin:10px 0 0}
+.spin{width:42px;height:42px;border-radius:50%;border:4px solid var(--track);border-top-color:var(--green);animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation-duration:3s}}

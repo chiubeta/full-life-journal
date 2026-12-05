@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2e7d4f">
+<title>全新生活日誌</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&amp;display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app"><div class="center"><div class="spin" aria-label="載入中"></div></div></div>
+<noscript>請開啟 JavaScript 才能使用。</noscript>
+<script src="config.js"></script>
+<script>
+  // 兩個設定都填了才載入 LINE 的 LIFF SDK（示範模式不需要）
+  (function () {
+    var c = window.FLJ_CONFIG || {};
+    if (c.liffId && c.apiUrl && !/[?&]demo=1/.test(location.search)) document.write('<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"><\/script>');
+  })();
+</script>
+<script src="logic.js"></script>
+<script src="journals.js"></script>
+<script src="api.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
