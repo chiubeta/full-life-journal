@@ -1,4 +1,4 @@
-/* 全新生活日誌：畫面與操作（M1：加入梯次、基本資料、今天的日誌、補記） */
+/* 全新生活日誌：畫面與操作（M1：加入梯次、基本資料、今天的日誌、補記；M2：量身、身形照片；M3：回顧） */
 (function () {
   "use strict";
   var API = window.FLJ_API, J = window.FLJ_JOURNALS, app = document.getElementById("app");
@@ -6,6 +6,9 @@
   var S = { screen: "loading" };
   var saveTimer = null, queue = Promise.resolve(), dirty = false, lastSaved = {};
   var MOOD_EMOJI = { "很有精神": "😄", "還不錯": "🙂", "普通": "😐", "有點累": "😪", "很疲憊": "😫" };
+
+  // 教練後台（?coach=1）用自己的畫面，這裡的操作都不掛上去
+  if (new URLSearchParams(location.search).get("coach") === "1" && window.FLJ_COACH) { window.FLJ_COACH.start(API); return; }
 
   /* ---------- 小工具 ---------- */
   function esc(v) {
@@ -52,6 +55,7 @@
   function openCohort(c) {
     S.cohort = c; lsSet("flj-cohort", c.id);
     S.cache = {}; S.loaded = {}; S.prevBefore = {}; lastSaved = {};
+    S.allLoaded = false; S.body = null; S.full = {}; S.extraWeeks = []; S.viewer = null; S.uploading = {};
     var last = FLJ.addDays(c.week0, (FLJ.LAST_WEEK + 1) * 7 - 1);
     if (FLJ.dayIndex(c.week0, S.today) < 0) return go("before");
     S.maxDate = S.today < last ? S.today : last;
@@ -165,8 +169,13 @@
 
   /* ---------- 畫面 ---------- */
   function render() {
-    var v = { loading: vLoading, error: vError, profile: vProfile, join: vJoin, nocohort: vNoCohort, badlink: vBadLink, before: vBefore, day: vDay, week: vWeek }[S.screen];
-    app.innerHTML = v();
+    var v = { loading: vLoading, error: vError, profile: vProfile, join: vJoin, nocohort: vNoCohort, badlink: vBadLink, before: vBefore, day: vDay, week: vWeek, review: vReview, measure: vMeasure, photos: vPhotos, compare: vCompare }[S.screen];
+    var tab = TAB_OF[S.screen], html = v();
+    if (tab) html += tabs(tab);
+    if (S.viewer && (S.screen === "photos" || S.screen === "compare")) html += vViewer();
+    app.className = tab ? "has-tabs" : "";
+    app.innerHTML = html;
+    if (S.screen === "compare" || S.viewer) loadVisibleFull();
     setStatus();
     var f = app.querySelector("[data-focus]"); if (f) f.focus();
   }
@@ -277,6 +286,345 @@
     }
     return h + '<main class="wrap"><div class="days">' + rows + '</div>' +
       '<p class="hint" style="text-align:center">🍽 記了幾餐　💧 喝水杯數　🥬 蔬菜份數　🏃 運動</p></main>';
+  }
+
+  /* ---------- 下方分頁：日誌／量身／照片 ---------- */
+  var TAB_OF = { day: "log", week: "log", review: "review", measure: "measure", photos: "photos", compare: "photos" };
+  function tabs(on) {
+    function t(k, icon, label) {
+      return '<button class="tab' + (on === k ? " on" : "") + '" data-act="tab" data-tab="' + k + '"' + (on === k ? ' aria-current="page"' : "") + '><span aria-hidden="true">' + icon + '</span>' + label + '</button>';
+    }
+    return '<nav class="tabs" aria-label="切換頁面">' + t("log", "📒", "日誌") + t("review", "📊", "回顧") + t("measure", "📏", "量身") + t("photos", "📷", "照片") + '</nav>';
+  }
+  function openTab(k) {
+    if (k === "log") return loadDay(S.date || S.maxDate);
+    flush();
+    if (k === "review") return openReview();
+    if (S.body) { go(k === "measure" ? "measure" : "photos"); window.scrollTo(0, 0); return; }
+    go("loading");
+    API.call("getBody", { cohortId: S.cohort.id }).then(function (b) {
+      S.body = b; S.mWeek = curWeek(); S.mDraft = null;
+      go(k === "measure" ? "measure" : "photos"); window.scrollTo(0, 0);
+    }).catch(showError);
+  }
+  function weekLast(w) { var d = FLJ.addDays(S.cohort.week0, w * 7 + 6); return d < S.today ? d : S.today; }
+
+  /* ---------- 回顧（M3） ----------
+   * 一次抓這一梯到今天的每一天；已經抓過的週保留手機上的（可能有還沒送到的修改） */
+  function openReview() {
+    if (S.allLoaded) { go("review"); window.scrollTo(0, 0); return; }
+    go("loading");
+    API.call("getAll", { cohortId: S.cohort.id }).then(function (r) {
+      var got = {}; (r.days || []).forEach(function (x) { got[x.date] = x.entry; });
+      for (var w = 0; w <= curWeek(); w++) {
+        if (S.loaded[w]) continue;
+        for (var d = 0; d < 7; d++) { var ds = FLJ.addDays(S.cohort.week0, w * 7 + d); if (ds <= S.maxDate) S.cache[ds] = got[ds] || null; }
+        S.loaded[w] = true;
+      }
+      S.allLoaded = true; go("review"); window.scrollTo(0, 0);
+    }).catch(showError);
+  }
+  function statsOf(w) {
+    var first = FLJ.addDays(S.cohort.week0, w * 7), days = [];
+    for (var d = 0; d < 7; d++) { var ds = FLJ.addDays(first, d); if (ds <= S.maxDate) days.push({ date: ds, entry: S.cache[ds] }); }
+    return FLJ.weekStats(days, FLJ.journalFor(J.journals, w, S.cohort.schedule), TALLY, J.common.water.cups);
+  }
+
+  function vReview() {
+    var cw = curWeek(), cups = J.common.water.cups, rec = [];
+    Object.keys(S.cache).forEach(function (d) { if (FLJ.isRecorded(S.cache[d])) rec.push(d); });
+    var st = FLJ.streaks(rec, S.today), stats = [];
+    for (var w = 0; w <= cw; w++) stats.push(statsOf(w));
+    var tips = FLJ.reviewTips(stats[cw], cw > 0 ? stats[cw - 1] : null, st, cups);
+    var h = '<header class="hero"><div class="small">' + esc(S.cohort.name) + '・第 ' + cw + ' 週</div><h1>回顧</h1>' +
+      '<div class="streak"><div><b>' + st.cur + '</b><span>連續記錄（天）</span></div><div><b>' + st.best + '</b><span>最長連續（天）</span></div><div><b>' + rec.length + '</b><span>總共記了（天）</span></div></div></header><main class="wrap">';
+    h += '<section class="card"><h2>這週小提醒</h2><ul class="tips">' + tips.map(function (t) {
+      return '<li><span aria-hidden="true">' + t.icon + '</span><span>' + esc(t.text) + '</span></li>';
+    }).join("") + '</ul></section>';
+
+    // 記錄日曆：一週一列、一天一格，點一列打開那週總覽
+    var cal = "";
+    for (var i = cw; i >= 0; i--) {
+      var cells = "";
+      for (var d = 0; d < 7; d++) {
+        var ds = FLJ.addDays(S.cohort.week0, i * 7 + d);
+        var cls = ds > S.maxDate ? "fut" : FLJ.isRecorded(S.cache[ds]) ? "on" : "off";
+        cells += '<i class="' + cls + (ds === S.today ? " now" : "") + '"></i>';
+      }
+      cal += '<button class="calrow" data-act="week" data-w="' + i + '" aria-label="第 ' + i + ' 週記了 ' + stats[i].rec + ' 天，打開總覽"><span class="cw">第 ' + i + ' 週</span><span class="cells">' + cells + '</span><span class="cn">' + stats[i].rec + '/' + stats[i].days + '</span></button>';
+    }
+    h += '<section class="card"><div class="row-head"><h2>記錄日曆</h2><span class="hint">一格一天，綠色＝有記</span></div><div class="cal">' + cal + '</div></section>';
+
+    // 每週達成
+    var rows = "";
+    for (var k = cw; k >= 0; k--) {
+      var s = stats[k];
+      rows += '<tr><th scope="row">' + k + '</th><td>' + s.rec + '/' + s.days + '</td><td>' + s.waterOk + '</td><td>' + s.vegOk + '</td><td>' + (s.avgSleep != null ? s.avgSleep : "－") + '</td><td>' + s.exMin + '</td></tr>';
+    }
+    h += '<section class="card"><h2>每週達成</h2><p class="hint">喝水達標＝喝滿 ' + cups + ' 杯的天數；蔬菜達標＝吃到當週建議最少份數的天數</p>' +
+      '<div class="tscroll"><table class="rtable"><thead><tr><th scope="col">週</th><th scope="col">記錄</th><th scope="col">💧達標</th><th scope="col">🥬達標</th><th scope="col">平均睡</th><th scope="col">運動分</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
+    return h + '</main>';
+  }
+
+  /* ---------- 量身 ---------- */
+  function recOf(w) { return S.body.measures.filter(function (x) { return x.week === w; })[0] || null; }
+  function fmtN(m, n) { return Number(n).toFixed(m.dp); }
+
+  function draftFor(w) {
+    var r = recOf(w), d = { date: r ? r.date : weekLast(w), v: {} };
+    FLJ.MEASURES.forEach(function (m) { d.v[m.k] = r && r.v[m.k] != null ? fmtN(m, r.v[m.k]) : ""; });
+    return d;
+  }
+  function readDraft() {
+    var f = app.querySelector("[data-form=measure]"); if (!f) return;
+    S.mDraft.date = f.querySelector("[name=date]").value;
+    FLJ.MEASURES.forEach(function (m) { S.mDraft.v[m.k] = f.querySelector('[data-m="' + m.k + '"]').value; });
+  }
+  // 把正在填的這週放進紀錄裡一起比（還沒存也看得到差距）
+  function cmpNow() {
+    var v = {};
+    FLJ.MEASURES.forEach(function (m) { var n = FLJ.measureVal(m, S.mDraft.v[m.k]); if (n != null) v[m.k] = n; });
+    var list = S.body.measures.filter(function (x) { return x.week !== S.mWeek; }).concat([{ week: S.mWeek, date: S.mDraft.date, v: v }]);
+    return FLJ.compareMeasures(list, S.mWeek);
+  }
+  function delta(m, x) {
+    if (x.d == null) return "";
+    var cls = x.d === 0 || !m.good ? "flat" : (x.d * m.good > 0 ? "good" : "bad");
+    var arrow = x.d > 0 ? "▲" : x.d < 0 ? "▼" : "－";
+    // 體脂、骨骼肌本身是 %，差距不再加 %，免得跟後面的百分比搞混
+    return '<b class="' + cls + '">' + arrow + " " + fmtN(m, Math.abs(x.d)) + (m.unit && m.unit !== "%" ? " " + m.unit : "") +
+      (x.p != null ? "（" + (x.p > 0 ? "+" : "") + x.p.toFixed(1) + "%）" : "") + '</b>';
+  }
+  function cmpHtml(m, r) {
+    var out = [];
+    if (r.prev) {
+      var lab = r.prev.week === S.mWeek - 1 ? "比上週" : "比第 " + r.prev.week + " 週";
+      out.push('<span>' + (r.cur == null ? lab.slice(1) + "是 " + fmtN(m, r.prev.val) + (m.unit ? " " + m.unit : "") : lab + " " + delta(m, r.prev)) + '</span>');
+    }
+    if (r.first && r.cur != null) out.push('<span>比第一次（第 ' + r.first.week + ' 週）' + delta(m, r.first) + '</span>');
+    return out.join("");
+  }
+  function updateCmp() {
+    var c = cmpNow();
+    FLJ.MEASURES.forEach(function (m) { var el = document.getElementById("cmp-" + m.k); if (el) el.innerHTML = cmpHtml(m, c[m.k]); });
+    var st = document.getElementById("mMsg"); if (st) st.textContent = "";
+  }
+
+  function vMeasure() {
+    var cw = curWeek(), w = S.mWeek, rec = recOf(w);
+    if (!S.mDraft) S.mDraft = draftFor(w);
+    var chips = "";
+    for (var i = 0; i <= cw; i++) {
+      chips += '<button class="wk' + (i === w ? " on" : "") + (recOf(i) ? " has" : "") + '" data-act="mWeek" data-w="' + i + '"' + (i === w ? ' aria-current="true"' : "") + '>第 ' + i + ' 週</button>';
+    }
+    var c = cmpNow();
+    var rows = FLJ.MEASURES.map(function (m) {
+      return '<div class="mrow"><label class="mlab" for="m-' + m.k + '">' + esc(m.label) + (m.unit ? '<small>' + esc(m.unit) + '</small>' : "") + '</label>' +
+        '<input id="m-' + m.k + '" type="number" inputmode="decimal" step="' + (m.dp ? "0.1" : "1") + '" min="' + m.min + '" max="' + m.max + '" data-m="' + m.k + '" value="' + esc(S.mDraft.v[m.k]) + '">' +
+        '<div class="cmp" id="cmp-' + m.k + '">' + cmpHtml(m, c[m.k]) + '</div></div>';
+    }).join("");
+    var h = '<header class="hero"><div class="small">' + esc(S.cohort.name) + '・只有你和教練看得到</div><h1>量身紀錄</h1>' +
+      '<div class="wks" role="group" aria-label="選週次">' + chips + '</div></header><main class="wrap">';
+    h += '<form class="card" data-form="measure" novalidate><div class="row-head"><h2>第 ' + w + ' 週</h2>' +
+      '<span class="hint">' + (rec ? "已量" : "還沒量") + '</span></div>' +
+      '<label class="field inline"><span>量測日期</span><input name="date" type="date" min="' + esc(S.cohort.week0) + '" max="' + esc(S.today) + '" value="' + esc(S.mDraft.date) + '"></label>' +
+      '<div class="mrows">' + rows + '</div>' +
+      '<p class="err" id="mErr" role="alert">' + esc(S.mErr || "") + '</p>' +
+      '<div class="actions">' + (rec ? '<button type="button" class="btn ghost" data-act="mClear">' + (S.mConfirm ? "確定清除這週？" : "清除這週") + '</button>' : "") +
+      '<button type="submit" class="btn"' + (S.mBusy ? " disabled" : "") + '>' + (S.mBusy ? "儲存中…" : "儲存") + '</button></div>' +
+      '<p class="status" id="mMsg" aria-live="polite">' + esc(S.mMsg || "") + '</p></form>';
+    h += cTrend();
+    return h + '</main>';
+  }
+
+  // 變化總覽：每一項的第一次 → 最新，加一條小折線
+  function cTrend() {
+    var list = S.body.measures;
+    var rows = FLJ.MEASURES.map(function (m) {
+      var pts = list.filter(function (x) { return x.v[m.k] != null; });
+      if (!pts.length) return "";
+      var a = pts[0], z = pts[pts.length - 1];
+      var d = pts.length > 1 ? FLJ.diff(z.v[m.k], a.v[m.k], m.dp) : null;
+      return '<div class="trow"><div class="tname">' + esc(m.label) + '</div>' + spark(m, pts) +
+        '<div class="tval"><span>' + fmtN(m, z.v[m.k]) + (m.unit ? " " + esc(m.unit) : "") + '</span>' +
+        (d ? '<small>比第一次 ' + delta(m, d) + '</small>' : '<small>第 ' + a.week + ' 週</small>') + '</div></div>';
+    }).join("");
+    if (!rows) return '<section class="card"><h2>變化總覽</h2><p class="hint">量了以後，這裡會看到每一項從第一次到現在的變化。</p></section>';
+    return '<section class="card"><h2>變化總覽</h2><p class="hint">橫軸是第 0～12 週</p>' + rows + '</section>';
+  }
+  function spark(m, pts) {
+    var W = 96, H = 30, vals = pts.map(function (x) { return x.v[m.k]; });
+    var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals), span = hi - lo || 1;
+    var xy = pts.map(function (x) { return [3 + x.week / FLJ.LAST_WEEK * (W - 6), H - 4 - (x.v[m.k] - lo) / span * (H - 8)]; });
+    return '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true"><polyline points="' + xy.map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" ") + '"/>' +
+      xy.map(function (p) { return '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="2.5"/>'; }).join("") + '</svg>';
+  }
+
+  function saveMeasure(clear) {
+    if (!clear) readDraft();
+    var d = S.mDraft, v = {}, bad = [];
+    if (!clear) FLJ.MEASURES.forEach(function (m) {
+      var raw = String(d.v[m.k] || "").trim();
+      if (!raw) return;
+      var n = FLJ.measureVal(m, raw);
+      if (n == null) bad.push(m.label + "要在 " + m.min + "～" + m.max + (m.unit ? " " + m.unit : "") + " 之間");
+      else v[m.k] = n;
+    });
+    S.mErr = bad.join("、");
+    if (!clear && !bad.length && !Object.keys(v).length) S.mErr = "至少填一項";
+    if (!clear && !S.mErr && !FLJ.isDateStr(d.date)) S.mErr = "請選量測日期";
+    if (S.mErr) { S.mMsg = ""; render(); return; }
+    S.mBusy = true; S.mMsg = ""; render();
+    var w = S.mWeek;
+    API.call("saveMeasure", { cohortId: S.cohort.id, week: w, measure: { date: d.date, v: clear ? {} : v } }).then(function (list) {
+      S.body.measures = list; S.mBusy = false; S.mConfirm = false;
+      if (S.mWeek === w) { S.mDraft = draftFor(w); S.mMsg = clear ? "已清除" : "已儲存 " + nowHM(); }
+      render();
+    }, function (e) {
+      S.mBusy = false; S.mErr = (e && e.message) || "沒存到，請再按一次"; render();
+    });
+  }
+
+  /* ---------- 身形照片 ---------- */
+  function photoOf(w, pose) { return S.body.photos.filter(function (x) { return x.week === w && x.pose === pose; })[0] || null; }
+  function photoWeeksHad() {
+    var ws = []; S.body.photos.forEach(function (x) { if (ws.indexOf(x.week) < 0) ws.push(x.week); });
+    return ws.sort(function (a, b) { return a - b; });
+  }
+  function firstPhotoWeek() { var ws = photoWeeksHad(); return ws.length ? ws[0] : null; }
+  function thumbSrc(p) { return "data:image/jpeg;base64," + p.thumb; }
+  function fullKey(w, pose) { return w + "|" + pose; }
+
+  function vPhotos() {
+    var cw = curWeek(), sug = S.body.photoWeeks, had = photoWeeksHad(), first = firstPhotoWeek();
+    var weeks = [];
+    sug.concat(had, S.extraWeeks).forEach(function (w) { if (weeks.indexOf(w) < 0) weeks.push(w); });
+    weeks.sort(function (a, b) { return a - b; });
+    var h = '<header class="hero"><div class="small">' + esc(S.cohort.name) + '・只有你和教練看得到</div><h1>身形照片</h1>' +
+      '<p class="sub">建議第 ' + sug.join("、") + ' 週各拍一次正面、側面、背面。早一週、晚一週拍都可以。</p></header><main class="wrap">';
+    if (S.pMsg) h += '<p class="err" role="alert">' + esc(S.pMsg) + '</p>';
+    weeks.forEach(function (w) {
+      var isSug = sug.indexOf(w) >= 0;
+      if (w > cw) {
+        h += '<div class="pset future"><b>第 ' + w + ' 週</b><span class="hint">' + (isSug ? "建議拍照・" : "") + '還沒到</span></div>';
+        return;
+      }
+      var any = FLJ.POSES.map(function (p) { return photoOf(w, p.k); }).filter(Boolean);
+      var date = any.length ? any[0].date : "";
+      h += '<section class="card pset"><div class="row-head"><h2>第 ' + w + ' 週' + (isSug ? ' <span class="tag">建議拍照</span>' : "") + '</h2>' +
+        '<span class="hint">' + (date ? esc(FLJ.shortDate(date)) : "") + '</span></div><div class="slots">' +
+        FLJ.POSES.map(function (p) { return slot(w, p); }).join("") + '</div>' +
+        (any.length && first != null && w !== first ? '<button class="btn wide ghost" data-act="compare" data-w="' + w + '">跟第 ' + first + ' 週並排比對 ›</button>' : "") +
+        '</section>';
+    });
+    var rest = [];
+    for (var i = 0; i <= cw; i++) if (weeks.indexOf(i) < 0) rest.push(i);
+    if (rest.length) {
+      h += '<label class="card field other"><span>其他週次拍照</span><select id="extraWeek"><option value="">選一週…</option>' +
+        rest.map(function (w) { return '<option value="' + w + '">第 ' + w + ' 週</option>'; }).join("") + '</select></label>';
+    }
+    return h + '<p class="foot">照片會縮小後上傳，原檔留在你的手機裡。</p></main>';
+  }
+
+  function slot(w, p) {
+    var key = fullKey(w, p.k), ph = photoOf(w, p.k);
+    if (S.uploading[key]) return '<div class="slot busy"><div class="spin sm"></div><span>上傳中…</span></div>';
+    if (ph) return '<button class="slot" data-act="viewPhoto" data-w="' + w + '" data-p="' + p.k + '" aria-label="看第 ' + w + ' 週' + p.label + '照片"><img src="' + thumbSrc(ph) + '" alt=""><span>' + p.label + '</span></button>';
+    return '<label class="slot empty"><input type="file" accept="image/*" data-up="' + key + '" class="vh"><i aria-hidden="true">' + PLUS + '</i><span>' + p.label + '</span></label>';
+  }
+
+  function vCompare() {
+    var first = firstPhotoWeek(), others = photoWeeksHad().filter(function (w) { return w !== first; });
+    if (first == null || !others.length) { S.screen = "photos"; return vPhotos(); }
+    if (others.indexOf(S.cmpWeek) < 0) S.cmpWeek = others[others.length - 1];
+    var w = S.cmpWeek;
+    var h = '<header class="hero"><button class="back" data-act="backPhotos">‹ 回照片</button><h1>照片比對</h1>' +
+      '<div class="wks" role="group" aria-label="選要比對的週次">' + others.map(function (x) {
+        return '<button class="wk' + (x === w ? " on" : "") + '" data-act="compare" data-w="' + x + '">第 ' + x + ' 週</button>';
+      }).join("") + '</div></header><main class="wrap">';
+    FLJ.POSES.forEach(function (p) {
+      h += '<section class="card"><h2>' + p.label + '</h2><div class="pair">' + fig(first, p) + fig(w, p) + '</div></section>';
+    });
+    return h + '<p class="foot">點照片可以放大</p></main>';
+  }
+  function fig(w, p) {
+    var ph = photoOf(w, p.k);
+    if (!ph) return '<figure class="nofig"><div>沒有拍</div><figcaption>第 ' + w + ' 週</figcaption></figure>';
+    var key = fullKey(w, p.k);
+    return '<figure><button data-act="viewPhoto" data-w="' + w + '" data-p="' + p.k + '" aria-label="放大第 ' + w + ' 週' + p.label + '"><img data-full="' + key + '" src="' + (S.full[key] || thumbSrc(ph)) + '" alt=""></button>' +
+      '<figcaption>第 ' + w + ' 週・' + esc(FLJ.shortDate(ph.date)) + '</figcaption></figure>';
+  }
+
+  function vViewer() {
+    var v = S.viewer, ph = photoOf(v.w, v.pose), p = FLJ.poseOf(v.pose);
+    if (!ph) { S.viewer = null; return ""; }
+    var key = fullKey(v.w, v.pose);
+    return '<div class="viewer" role="dialog" aria-modal="true" aria-label="第 ' + v.w + ' 週' + p.label + '">' +
+      '<div class="vbar"><b>第 ' + v.w + ' 週・' + p.label + '　<small>' + esc(FLJ.shortDate(ph.date)) + '</small></b><button class="link light" data-act="closeViewer" data-focus>關閉</button></div>' +
+      '<div class="vimg"><img data-full="' + key + '" src="' + (S.full[key] || thumbSrc(ph)) + '" alt="第 ' + v.w + ' 週' + p.label + '照片"></div>' +
+      '<div class="vbar"><label class="btn ghost">重拍<input type="file" accept="image/*" data-up="' + key + '" class="vh"></label>' +
+      '<button class="btn danger" data-act="delPhoto">' + (v.confirm ? "確定刪除？" : "刪除") + '</button></div></div>';
+  }
+
+  // 畫面上用到的大圖：沒抓過就去抓，抓到直接換掉縮圖（不重畫整頁）
+  function loadVisibleFull() {
+    S.fetching = S.fetching || {};
+    Array.prototype.forEach.call(app.querySelectorAll("img[data-full]"), function (img) {
+      var key = img.getAttribute("data-full");
+      if (S.full[key] || S.fetching[key]) return;
+      S.fetching[key] = true;
+      var p = key.split("|");
+      API.call("getPhoto", { cohortId: S.cohort.id, week: Number(p[0]), pose: p[1] }).then(function (r) {
+        S.full[key] = "data:image/jpeg;base64," + r.data;
+        Array.prototype.forEach.call(app.querySelectorAll('img[data-full="' + key + '"]'), function (el) { el.src = S.full[key]; });
+      }, function () {}).then(function () { delete S.fetching[key]; });
+    });
+  }
+
+  // 縮成長邊 1280 像素的 JPEG（大圖）和 360 像素（縮圖），上傳快、試算表放得下
+  function shrink(img, max, q) {
+    var s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    var c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+    var g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", q).split(",")[1];
+  }
+  function readImage(file) {
+    return new Promise(function (ok, no) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        var full = shrink(img, 1280, 0.82);
+        if (full.length > 1400000) full = shrink(img, 1280, 0.6);
+        var thumb = shrink(img, 360, 0.7);
+        if (thumb.length > 44000) thumb = shrink(img, 240, 0.6);
+        URL.revokeObjectURL(url); ok({ data: full, thumb: thumb });
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); no(new Error("這個檔案打不開，請選一張照片")); };
+      img.src = url;
+    });
+  }
+
+  function uploadPhoto(key, file) {
+    var p = key.split("|"), w = Number(p[0]), pose = p[1];
+    S.uploading[key] = true; S.pMsg = ""; S.viewer = null; render();
+    readImage(file).then(function (img) {
+      return API.call("uploadPhoto", { cohortId: S.cohort.id, week: w, pose: pose, date: S.today, data: img.data, thumb: img.thumb }).then(function (r) {
+        S.body.photos = S.body.photos.filter(function (x) { return !(x.week === w && x.pose === pose); }).concat([r]);
+        S.full[key] = "data:image/jpeg;base64," + img.data;
+      });
+    }).catch(function (e) {
+      S.pMsg = FLJ.poseOf(pose).label + "照片沒上傳成功" + (e && e.message ? "（" + e.message + "）" : "") + "，請再試一次";
+    }).then(function () { delete S.uploading[key]; if (S.screen === "photos" || S.screen === "compare") render(); });
+  }
+
+  function deletePhoto() {
+    var v = S.viewer, key = fullKey(v.w, v.pose);
+    S.viewer = null;
+    API.call("deletePhoto", { cohortId: S.cohort.id, week: v.w, pose: v.pose }).then(function () {
+      S.body.photos = S.body.photos.filter(function (x) { return !(x.week === v.w && x.pose === v.pose); });
+      delete S.full[key]; render();
+    }, function (e) { S.pMsg = "沒刪掉（" + ((e && e.message) || "請再試一次") + "）"; render(); });
   }
 
   function cSleep(e) {
@@ -391,6 +739,14 @@
       case "today": return loadDay(S.maxDate);
       case "week": return openWeek(Number(b.getAttribute("data-w")));
       case "openDay": return loadDay(b.getAttribute("data-d"));
+      case "tab": return openTab(b.getAttribute("data-tab"));
+      case "mWeek": S.mWeek = Number(b.getAttribute("data-w")); S.mDraft = null; S.mMsg = ""; S.mErr = ""; S.mConfirm = false; render(); return;
+      case "mClear": if (!S.mConfirm) { S.mConfirm = true; render(); return; } return saveMeasure(true);
+      case "viewPhoto": S.viewer = { w: Number(b.getAttribute("data-w")), pose: b.getAttribute("data-p"), confirm: false }; render(); return;
+      case "closeViewer": S.viewer = null; render(); return;
+      case "delPhoto": if (!S.viewer.confirm) { S.viewer.confirm = true; render(); return; } return deletePhoto();
+      case "compare": S.cmpWeek = Number(b.getAttribute("data-w")); go("compare"); window.scrollTo(0, 0); return;
+      case "backPhotos": go("photos"); return;
       case "lemon": e.lemon = !e.lemon; break;
       case "water": var n = Number(b.getAttribute("data-n")); e.water = e.water === n ? n - 1 : n; break;
       case "edit": S.editing = k; S.exForm = null; render(); return;
@@ -414,6 +770,8 @@
 
   // 文字欄位：打字時只更新資料不重畫（才不會打斷輸入），停下來就自動存
   app.addEventListener("input", function (ev) {
+    var mk = ev.target.getAttribute("data-m");
+    if (mk) { readDraft(); S.mMsg = ""; updateCmp(); return; }
     var f = ev.target.getAttribute("data-field");
     if (!f) return;
     var e = S.entry, v = ev.target.value;
@@ -423,6 +781,9 @@
     changed();
   });
   app.addEventListener("change", function (ev) {
+    var up = ev.target.getAttribute("data-up");
+    if (up && ev.target.files && ev.target.files[0]) return uploadPhoto(up, ev.target.files[0]);
+    if (ev.target.id === "extraWeek" && ev.target.value !== "") { S.extraWeeks.push(Number(ev.target.value)); render(); return; }
     var f = ev.target.getAttribute("data-field");
     if (f === "sleep.bed" || f === "sleep.wake") render(); // 更新「睡了幾小時」
   });
@@ -431,6 +792,7 @@
     ev.preventDefault();
     var form = ev.target, kind = form.getAttribute("data-form"), fd = new FormData(form);
     if (kind === "profile") return doProfile(fd, form);
+    if (kind === "measure") return saveMeasure(false);
     if (kind === "meal") {
       var k = form.getAttribute("data-k"), food = String(fd.get("food") || "").trim();
       if (food) S.entry.meals[k] = { food: food.slice(0, FLJ.LIMITS.food), time: String(fd.get("time") || "") };
@@ -468,6 +830,8 @@
       openCohort(cohort);
     }).catch(showError);
   }
+
+  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && S.viewer) { S.viewer = null; render(); } });
 
   // 離開前把還沒存的送出去
   document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") flush(); });
