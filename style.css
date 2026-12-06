@@ -67,9 +67,11 @@ textarea{resize:vertical;margin-top:8px;line-height:1.5}
 .check.on{border:0;background:var(--green)}
 
 .meals{display:flex;flex-direction:column;gap:10px}
-.meal{background:#fff;border:1.5px dashed var(--line);border-radius:16px;padding:12px 14px;display:flex;align-items:center;gap:12px}
-.meal.done{border-style:solid;border-color:var(--solid)}
-.meal.editing{display:block;border:2px solid var(--green)}
+/* 還沒填：灰底、灰虛線、字變淡；已填：白底、綠色實線 */
+.meal{background:#f6f8f7;border:2px dashed #d2dbd5;border-radius:16px;padding:12px 14px;display:flex;align-items:center;gap:12px}
+.meal:not(.done):not(.editing) h2,.meal:not(.done):not(.editing) .tip,.meal:not(.done):not(.editing) .hint{opacity:.6}
+.meal.done{background:#fff;border:2px solid var(--green)}
+.meal.editing{display:block;background:#fff;border:2px solid var(--green)}
 .meal .food{margin-top:2px}
 .tip{font-size:13px;color:var(--green);margin-top:4px}
 
@@ -85,7 +87,8 @@ textarea{resize:vertical;margin-top:8px;line-height:1.5}
 .exform{border:2px solid var(--green);border-radius:14px;padding:12px;margin-top:10px}
 
 .moods{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.mood{min-height:44px;padding:0 16px;border-radius:999px;border:1.5px solid var(--line);background:#fff}
+.mood{min-height:44px;padding:0 14px 0 10px;border-radius:999px;border:1.5px solid var(--line);background:#fff;display:inline-flex;align-items:center;gap:6px}
+.mood .emo{font-size:22px;line-height:1}
 .mood.on{border-color:var(--green);background:var(--green);color:#fff;font-weight:700}
 
 .center{min-height:80vh;display:grid;place-items:center;padding:20px}
@@ -96,3 +99,12 @@ textarea{resize:vertical;margin-top:8px;line-height:1.5}
 .spin{width:42px;height:42px;border-radius:50%;border:4px solid var(--track);border-top-color:var(--green);animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spin{animation-duration:3s}}
+
+.weekbtn{display:block;width:100%;margin-top:8px;min-height:44px;border-radius:12px;border:0;background:rgba(255,255,255,.16);color:#fff;font-size:15px;font-weight:700}
+.days{display:flex;flex-direction:column;gap:10px}
+.dayrow{width:100%;text-align:left;background:#fff;border:0;border-radius:16px;padding:12px 14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:56px}
+.dayrow .dname{font-weight:700;width:38px;flex:none}
+.dayrow.today .dname{color:var(--green)}
+.dayrow.future{background:transparent;border:2px dashed #d2dbd5;color:var(--soft);cursor:default}
+.dayrow .emo{margin-left:auto;font-size:24px;line-height:1}
+.chip{display:inline-flex;align-items:center;gap:3px;font-size:13px;background:var(--track);border-radius:999px;padding:2px 9px;white-space:nowrap}

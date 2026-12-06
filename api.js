@@ -74,6 +74,13 @@
         });
         return { entry: mem.entries[p.date] || null, prevSleep: prev };
       },
+      getWeek: function (p) {
+        need(load().joined, "not_member", "你還沒加入這個梯次");
+        var w = Number(p.week), days = [];
+        need(w >= 0 && w <= FLJ.LAST_WEEK && w === Math.floor(w), "bad_input", "不認得的週次");
+        for (var d = 0; d < 7; d++) { var ds = FLJ.addDays(cohort.week0, w * 7 + d); if (ds <= today) days.push({ date: ds, entry: mem.entries[ds] || null }); }
+        return { week: w, days: days };
+      },
       saveDay: function (p) {
         need(load().joined, "not_member", "你還沒加入這個梯次");
         need(FLJ.dateAllowed(cohort.week0, p.date, today), "bad_date", "這一天不能記錄");

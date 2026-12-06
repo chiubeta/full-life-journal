@@ -4,7 +4,8 @@
   var API = window.FLJ_API, J = window.FLJ_JOURNALS, app = document.getElementById("app");
   var TALLY = J.common.tally;
   var S = { screen: "loading" };
-  var saveTimer = null, saving = null, dirty = false;
+  var saveTimer = null, saving = null, dirty = false, lastSaved = "";
+  var MOOD_EMOJI = { "很有精神": "😄", "還不錯": "🙂", "普通": "😐", "有點累": "😪", "很疲憊": "😫" };
 
   /* ---------- 小工具 ---------- */
   function esc(v) {
@@ -72,6 +73,7 @@
       S.date = date;
       S.journal = FLJ.journalFor(J.journals, FLJ.weekOf(FLJ.dayIndex(S.cohort.week0, date)), S.cohort.schedule);
       S.entry = r.entry || FLJ.emptyEntry();
+      lastSaved = JSON.stringify(S.entry);
       S.prefilled = false;
       if (!r.entry && r.prevSleep) { S.entry.sleep = { bed: r.prevSleep.bed, wake: r.prevSleep.wake }; S.prefilled = true; }
       S.editing = null; S.exForm = null; S.saveMsg = "";
@@ -82,7 +84,7 @@
   function changed() {
     dirty = true; S.saveMsg = "儲存中…"; setStatus();
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(flush, 700);
+    saveTimer = setTimeout(flush, 1500); // 停手 1.5 秒才送一次，連點喝水、加減份數只會存一次
   }
 
   function flush() {
@@ -90,9 +92,10 @@
     if (saving) return saving.then(flush);
     if (!dirty || !S.cohort || !S.date) return Promise.resolve();
     dirty = false;
-    var date = S.date;
+    var date = S.date, text = JSON.stringify(S.entry);
+    if (text === lastSaved) { S.saveMsg = "已儲存 " + nowHM(); S.saveFail = false; setStatus(); return Promise.resolve(); } // 改回原樣就不送
     saving = API.call("saveDay", { cohortId: S.cohort.id, date: date, entry: S.entry }).then(function () {
-      saving = null;
+      saving = null; if (S.date === date) lastSaved = text;
       if (S.date === date && !dirty) { S.saveMsg = "已儲存 " + nowHM(); S.saveFail = false; setStatus(); }
     }, function (e) {
       saving = null; dirty = true;
@@ -110,7 +113,7 @@
 
   /* ---------- 畫面 ---------- */
   function render() {
-    var v = { loading: vLoading, error: vError, profile: vProfile, join: vJoin, nocohort: vNoCohort, badlink: vBadLink, before: vBefore, day: vDay }[S.screen];
+    var v = { loading: vLoading, error: vError, profile: vProfile, join: vJoin, nocohort: vNoCohort, badlink: vBadLink, before: vBefore, day: vDay, week: vWeek }[S.screen];
     app.innerHTML = v();
     setStatus();
     var f = app.querySelector("[data-focus]"); if (f) f.focus();
@@ -174,10 +177,57 @@
       '<nav class="daynav" aria-label="換日期">' +
       '<button data-act="prev"' + (canPrev ? "" : " disabled") + '>‹ 前一天</button>' +
       (isToday ? "" : '<button data-act="today">回到今天</button>') +
-      '<button data-act="next"' + (canNext ? "" : " disabled") + '>後一天 ›</button></nav></header>';
+      '<button data-act="next"' + (canNext ? "" : " disabled") + '>後一天 ›</button></nav>' +
+      '<button class="weekbtn" data-act="week" data-w="' + wk + '">看第 ' + wk + ' 週總覽 ›</button></header>';
     h += '<main class="wrap">' + '<p id="status" class="status" aria-live="polite"></p>';
     h += cSleep(e) + (j.extras || []).map(function (x) { return cExtra(x, e); }).join("") + cWater(e) + cMeals(j, e, isToday) + cTally(j, e) + cExercise(e) + cSupplement(e) + cMood(e);
     return h + '<p class="foot">' + esc(S.cohort.name) + (API.demo ? '・示範模式（資料只存在這支手機）' : "") + '</p></main>';
+  }
+
+  /* ---------- 一週總覽 ---------- */
+  var WD = ["日", "一", "二", "三", "四", "五", "六"];
+  function wdOf(d) { return WD[new Date(d + "T00:00:00").getDay()]; }
+  function curWeek() { return FLJ.weekOf(FLJ.dayIndex(S.cohort.week0, S.maxDate)); }
+
+  function openWeek(w) {
+    flush().then(function () {
+      S.screen = "loading"; render();
+      return API.call("getWeek", { cohortId: S.cohort.id, week: w });
+    }).then(function (r) {
+      S.week = w; S.weekDays = {};
+      (r.days || []).forEach(function (x) { S.weekDays[x.date] = x.entry; });
+      go("week");
+    }).catch(showError);
+  }
+
+  function vWeek() {
+    var w = S.week, c = S.cohort, j = FLJ.journalFor(J.journals, w, c.schedule);
+    var first = FLJ.addDays(c.week0, w * 7), last = FLJ.addDays(first, 6), cw = curWeek();
+    var h = '<header class="hero"><div class="small">' + esc(FLJ.shortDate(first)) + ' – ' + esc(FLJ.shortDate(last)) + '・' + esc(j.name) + '</div>' +
+      '<h1>第 ' + w + ' 週總覽</h1>' +
+      '<nav class="daynav" aria-label="換週">' +
+      '<button data-act="week" data-w="' + (w - 1) + '"' + (w > 0 ? "" : " disabled") + '>‹ 上一週</button>' +
+      '<button data-act="today">回到今天</button>' +
+      '<button data-act="week" data-w="' + (w + 1) + '"' + (w < cw ? "" : " disabled") + '>下一週 ›</button></nav></header>';
+    var rows = "";
+    for (var d = 0; d < 7; d++) {
+      var ds = FLJ.addDays(first, d), name = "週" + wdOf(ds);
+      if (ds > S.maxDate) { rows += '<div class="dayrow future"><span class="dname">' + name + '</span><span class="hint">還沒到</span></div>'; continue; }
+      var e = S.weekDays[ds], chips;
+      if (!e) chips = '<span class="hint">沒有記錄，點這裡補記</span>';
+      else {
+        var mins = e.exercise.reduce(function (s, x) { return s + (Number(x.min) || 0); }, 0);
+        chips = '<span class="chip">🍽 ' + FLJ.mealsDone(e, j) + '/' + j.meals.length + '</span>' +
+          '<span class="chip">💧 ' + e.water + '/' + J.common.water.cups + '</span>' +
+          '<span class="chip">🥬 ' + (e.tally.veg || 0) + '</span>' +
+          (mins || e.exercise.length ? '<span class="chip">🏃 ' + (mins ? mins + " 分" : e.exercise.length + " 筆") + '</span>' : "") +
+          (e.mood.pick ? '<span class="emo" aria-label="' + esc(e.mood.pick) + '">' + (MOOD_EMOJI[e.mood.pick] || "") + '</span>' : "");
+      }
+      rows += '<button class="dayrow' + (ds === S.today ? " today" : "") + '" data-act="openDay" data-d="' + ds + '" aria-label="打開' + name + '的日誌">' +
+        '<span class="dname">' + name + '</span>' + chips + '</button>';
+    }
+    return h + '<main class="wrap"><div class="days">' + rows + '</div>' +
+      '<p class="hint" style="text-align:center">🍽 記了幾餐　💧 喝水杯數　🥬 蔬菜份數　🏃 運動</p></main>';
   }
 
   function cSleep(e) {
@@ -274,7 +324,7 @@
     return '<section class="card"><h2>身心對話</h2><p class="hint">今天我覺得…</p><div class="moods">' +
       FLJ.MOODS.map(function (m) {
         var on = e.mood.pick === m;
-        return '<button class="mood' + (on ? " on" : "") + '" data-act="mood" data-v="' + esc(m) + '" aria-pressed="' + on + '">' + esc(m) + '</button>';
+        return '<button class="mood' + (on ? " on" : "") + '" data-act="mood" data-v="' + esc(m) + '" aria-pressed="' + on + '"><span class="emo" aria-hidden="true">' + (MOOD_EMOJI[m] || "") + '</span>' + esc(m) + '</button>';
       }).join("") + '</div>' +
       '<textarea rows="2" maxlength="' + FLJ.LIMITS.note + '" data-field="mood.note" placeholder="寫一句給自己（選填）" aria-label="身心對話">' + esc(e.mood.note) + '</textarea></section>';
   }
@@ -290,6 +340,8 @@
       case "prev": return loadDay(FLJ.addDays(S.date, -1));
       case "next": return loadDay(FLJ.addDays(S.date, 1));
       case "today": return loadDay(S.maxDate);
+      case "week": return openWeek(Number(b.getAttribute("data-w")));
+      case "openDay": return loadDay(b.getAttribute("data-d"));
       case "lemon": e.lemon = !e.lemon; break;
       case "water": var n = Number(b.getAttribute("data-n")); e.water = e.water === n ? n - 1 : n; break;
       case "edit": S.editing = k; S.exForm = null; render(); return;
