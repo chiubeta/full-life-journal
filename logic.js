@@ -273,7 +273,8 @@
     tips.push({ icon: "💧", text: w });
     if (cur.exMin || (prev && prev.exMin)) tips.push({ icon: "🏃", text: "這週到目前運動 " + cur.exMin + " 分鐘" + (prev && prev.rec ? "（上週 " + prev.exMin + " 分鐘）" : "") });
     if (cur.avgSleep != null) {
-      if (cur.avgSleep < 6.5) tips.push({ icon: "😴", text: "這週平均睡 " + cur.avgSleep + " 小時，試著早點休息" });
+      if (cur.avgSleep > 10) tips.push({ icon: "😴", text: "這週平均睡 " + cur.avgSleep + " 小時，有點長，看看睡覺、起床時間有沒有填錯" });
+      else if (cur.avgSleep < 6.5) tips.push({ icon: "😴", text: "這週平均睡 " + cur.avgSleep + " 小時，試著早點休息" });
       else if (cur.avgSleep >= 7) tips.push({ icon: "😴", text: "這週平均睡 " + cur.avgSleep + " 小時，睡得不錯" });
     }
     if (cur.mealsRate != null && cur.mealsRate < 70) tips.push({ icon: "🍽", text: "有記的日子裡，餐點記了 " + cur.mealsRate + "%，吃完順手記一下會更完整" });
