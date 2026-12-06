@@ -9,22 +9,43 @@
 
   /* ---------- 真的：每次帶 LINE ID token，後端自己驗證是誰 ---------- */
   function real() {
+    var KEY = "flj-relogin";
+    // 登入回來的網址會多 code、state 這些參數，再登入一次時拿掉，免得用到舊的
+    function cleanUrl() {
+      var u = new URL(location.href);
+      ["code", "state", "liffClientId", "liffRedirectUri", "error", "error_description"].forEach(function (k) { u.searchParams.delete(k); });
+      return u.toString();
+    }
+    // ID token 過期時重新登入：先登出再登入，LINE 才會發新的 token；連續兩次還不行就停下來，不要一直轉圈
+    function relogin() {
+      var n = 0; try { n = Number(sessionStorage.getItem(KEY) || 0); } catch (e) {}
+      if (n >= 2) { try { sessionStorage.removeItem(KEY); } catch (e) {} return Promise.reject(err("auth", "登入一直沒有成功，請把這個頁面關掉，再重新打開一次")); }
+      try { sessionStorage.setItem(KEY, String(n + 1)); } catch (e) {}
+      if (liff.isInClient()) { location.reload(); return new Promise(function () {}); }
+      try { if (liff.isLoggedIn()) liff.logout(); } catch (e) {}
+      liff.login({ redirectUri: cleanUrl() });
+      return new Promise(function () {});
+    }
+    function expired() {
+      try { var d = liff.getDecodedIDToken(); return !d || !d.exp || d.exp * 1000 < Date.now() + 60000; } catch (e) { return true; }
+    }
     return {
       demo: false,
       init: function () {
         return liff.init({ liffId: cfg.liffId }).then(function () {
-          if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return new Promise(function () {}); }
+          if (!liff.isLoggedIn()) { liff.login({ redirectUri: cleanUrl() }); return new Promise(function () {}); }
         });
       },
       call: function (action, payload) {
         var token = liff.getIDToken();
-        if (!token) { liff.login({ redirectUri: location.href }); return new Promise(function () {}); }
+        if (!token || expired()) return relogin();
         var body = Object.assign({ action: action, idToken: token }, payload || {});
         return fetch(cfg.apiUrl, { method: "POST", body: JSON.stringify(body) })
           .then(function (r) { return r.json(); }, function () { throw err("network", "連不上網路，請稍後再試"); })
           .then(function (j) {
+            if (j.error === "auth") return relogin();
+            try { sessionStorage.removeItem(KEY); } catch (e) {}
             if (j.ok) return j.data;
-            if (j.error === "auth") { liff.login({ redirectUri: location.href }); return new Promise(function () {}); }
             throw err(j.error, j.message);
           });
       }
