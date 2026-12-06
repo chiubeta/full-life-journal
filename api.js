@@ -47,10 +47,25 @@
     function save() { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) {} }
     function need(cond, code, msg) { if (!cond) throw err(code, msg); }
     var J = window.FLJ_JOURNALS;
+    function prevSleep(before) {
+      var prev = null, prevDate = "";
+      Object.keys(mem.entries).forEach(function (d) {
+        var e = mem.entries[d];
+        if (d < before && d > prevDate && (e.sleep.bed || e.sleep.wake)) { prev = e.sleep; prevDate = d; }
+      });
+      return prev;
+    }
+    function weekData(w) {
+      var first = FLJ.addDays(cohort.week0, w * 7), days = [];
+      for (var d = 0; d < 7; d++) { var ds = FLJ.addDays(first, d); if (ds <= today) days.push({ date: ds, entry: mem.entries[ds] || null }); }
+      return { week: w, days: days, prevSleep: days.length ? prevSleep(first) : null };
+    }
     var actions = {
       bootstrap: function (p) {
         var s = load();
-        return { profile: s.profile, enrollments: s.joined ? [cohort] : [], today: today, lineName: "示範學員", cohort: p.cohortId === "demo" ? cohort : (p.cohortId ? null : undefined) };
+        var out = { profile: s.profile, enrollments: s.joined ? [cohort] : [], today: today, lineName: "示範學員", cohort: p.cohortId === "demo" ? cohort : (p.cohortId ? null : undefined) };
+        if (s.profile && s.joined) { out.week = weekData(FLJ.weekOf(FLJ.dayIndex(cohort.week0, today))); out.week.cohortId = "demo"; }
+        return out;
       },
       saveProfile: function (p) {
         var x = p.profile || {}, name = String(x.name || "").trim().slice(0, 30);
@@ -67,19 +82,13 @@
       getDay: function (p) {
         need(load().joined, "not_member", "你還沒加入這個梯次");
         need(FLJ.dateAllowed(cohort.week0, p.date, today), "bad_date", "這一天不能記錄");
-        var prev = null, prevDate = "";
-        Object.keys(mem.entries).forEach(function (d) {
-          var e = mem.entries[d];
-          if (d < p.date && d > prevDate && (e.sleep.bed || e.sleep.wake)) { prev = e.sleep; prevDate = d; }
-        });
-        return { entry: mem.entries[p.date] || null, prevSleep: prev };
+        return { entry: mem.entries[p.date] || null, prevSleep: prevSleep(p.date) };
       },
       getWeek: function (p) {
         need(load().joined, "not_member", "你還沒加入這個梯次");
-        var w = Number(p.week), days = [];
+        var w = Number(p.week);
         need(w >= 0 && w <= FLJ.LAST_WEEK && w === Math.floor(w), "bad_input", "不認得的週次");
-        for (var d = 0; d < 7; d++) { var ds = FLJ.addDays(cohort.week0, w * 7 + d); if (ds <= today) days.push({ date: ds, entry: mem.entries[ds] || null }); }
-        return { week: w, days: days };
+        return weekData(w);
       },
       saveDay: function (p) {
         need(load().joined, "not_member", "你還沒加入這個梯次");
@@ -97,7 +106,7 @@
         return new Promise(function (ok, no) {
           setTimeout(function () {
             try { ok(JSON.parse(JSON.stringify(actions[action](payload || {})))); } catch (e) { no(e); }
-          }, 120);
+          }, qs.get("slow") === "1" ? 2500 : 120);
         });
       }
     };

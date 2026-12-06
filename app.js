@@ -4,7 +4,7 @@
   var API = window.FLJ_API, J = window.FLJ_JOURNALS, app = document.getElementById("app");
   var TALLY = J.common.tally;
   var S = { screen: "loading" };
-  var saveTimer = null, saving = null, dirty = false, lastSaved = "";
+  var saveTimer = null, queue = Promise.resolve(), dirty = false, lastSaved = {};
   var MOOD_EMOJI = { "很有精神": "😄", "還不錯": "🙂", "普通": "😐", "有點累": "😪", "很疲憊": "😫" };
 
   /* ---------- 小工具 ---------- */
@@ -51,9 +51,12 @@
 
   function openCohort(c) {
     S.cohort = c; lsSet("flj-cohort", c.id);
+    S.cache = {}; S.loaded = {}; S.prevBefore = {}; lastSaved = {};
     var last = FLJ.addDays(c.week0, (FLJ.LAST_WEEK + 1) * 7 - 1);
     if (FLJ.dayIndex(c.week0, S.today) < 0) return go("before");
     S.maxDate = S.today < last ? S.today : last;
+    // 啟動時後端已經順便帶回這一週，不用再問一次
+    if (S.boot.week && S.boot.week.cohortId === c.id) { absorbWeek(S.boot.week); S.boot.week = null; }
     loadDay(S.maxDate);
   }
 
@@ -64,44 +67,93 @@
     go("error");
   }
 
-  /* ---------- 讀／存一天 ---------- */
+  /* ---------- 讀／存一天 ----------
+   * 一次抓一整週放在 S.cache（日期 → 紀錄或 null），同一週換天直接顯示，不用等後端。 */
+  function wkOf(date) { return FLJ.weekOf(FLJ.dayIndex(S.cohort.week0, date)); }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+
+  function absorbWeek(r) {
+    (r.days || []).forEach(function (x) { S.cache[x.date] = x.entry; });
+    S.loaded[r.week] = true;
+    S.prevBefore[r.week] = r.prevSleep || null;
+  }
+
+  function fetchWeek(w) {
+    return API.call("getWeek", { cohortId: S.cohort.id, week: w }).then(absorbWeek);
+  }
+
   function loadDay(date) {
-    flush().then(function () {
-      S.screen = "loading"; render();
-      return API.call("getDay", { cohortId: S.cohort.id, date: date });
-    }).then(function (r) {
-      S.date = date;
-      S.journal = FLJ.journalFor(J.journals, FLJ.weekOf(FLJ.dayIndex(S.cohort.week0, date)), S.cohort.schedule);
-      S.entry = r.entry || FLJ.emptyEntry();
-      lastSaved = JSON.stringify(S.entry);
-      S.prefilled = false;
-      if (!r.entry && r.prevSleep) { S.entry.sleep = { bed: r.prevSleep.bed, wake: r.prevSleep.wake }; S.prefilled = true; }
-      S.editing = null; S.exForm = null; S.saveMsg = "";
-      go("day");
-    }).catch(showError);
+    flush(); // 在背景存前一天，不用等
+    if (S.loaded[wkOf(date)]) return showDay(date);
+    S.screen = "loading"; render();
+    fetchWeek(wkOf(date)).then(function () { showDay(date); }).catch(showError);
+  }
+
+  function showDay(date) {
+    var saved = S.cache[date];
+    S.date = date;
+    S.journal = FLJ.journalFor(J.journals, wkOf(date), S.cohort.schedule);
+    S.entry = saved ? clone(saved) : FLJ.emptyEntry();
+    lastSaved[date] = JSON.stringify(S.entry);
+    S.prefilled = false;
+    var prev = saved ? null : prevSleepFor(date);
+    if (prev) { S.entry.sleep = { bed: prev.bed, wake: prev.wake }; S.prefilled = true; }
+    S.editing = null; S.exForm = null;
+    if (!S.saveFail) S.saveMsg = "";
+    go("day");
+    window.scrollTo(0, 0);
+  }
+
+  // 往前找最近一次有填的作息（先看已經抓到的日子，抓不到的週用後端給的「這週之前最後一次」）
+  function prevSleepFor(date) {
+    var d = date;
+    for (;;) {
+      d = FLJ.addDays(d, -1);
+      if (d < S.cohort.week0) return null;
+      var w = wkOf(d);
+      if (!S.loaded[w]) return null;
+      var e = S.cache[d];
+      if (e && e.sleep && (e.sleep.bed || e.sleep.wake)) return e.sleep;
+      if (d === FLJ.addDays(S.cohort.week0, w * 7) && !(w > 0 && S.loaded[w - 1])) return S.prevBefore[w] || null;
+    }
   }
 
   function changed() {
-    dirty = true; S.saveMsg = "儲存中…"; setStatus();
+    dirty = true; if (!S.saveFail) { S.saveMsg = "儲存中…"; setStatus(); }
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flush, 1500); // 停手 1.5 秒才送一次，連點喝水、加減份數只會存一次
   }
 
+  // 存檔排隊送：當下就把「哪一天、什麼內容」拍下來，之後換天也不會存錯日子
   function flush() {
     clearTimeout(saveTimer);
-    if (saving) return saving.then(flush);
-    if (!dirty || !S.cohort || !S.date) return Promise.resolve();
+    if (!dirty || !S.cohort || !S.date) return queue;
     dirty = false;
-    var date = S.date, text = JSON.stringify(S.entry);
-    if (text === lastSaved) { S.saveMsg = "已儲存 " + nowHM(); S.saveFail = false; setStatus(); return Promise.resolve(); } // 改回原樣就不送
-    saving = API.call("saveDay", { cohortId: S.cohort.id, date: date, entry: S.entry }).then(function () {
-      saving = null; if (S.date === date) lastSaved = text;
-      if (S.date === date && !dirty) { S.saveMsg = "已儲存 " + nowHM(); S.saveFail = false; setStatus(); }
+    var date = S.date, entry = clone(S.entry), text = JSON.stringify(entry), cid = S.cohort.id;
+    S.cache[date] = entry;
+    if (text === lastSaved[date]) { if (!S.saveFail) { S.saveMsg = "已儲存 " + nowHM(); setStatus(); } return queue; } // 改回原樣就不送
+    lastSaved[date] = text;
+    queue = queue.then(function () { return send(cid, date, entry); });
+    return queue;
+  }
+
+  function send(cid, date, entry) {
+    return API.call("saveDay", { cohortId: cid, date: date, entry: entry }).then(function () {
+      if (S.failed && S.failed.date === date) S.failed = null;
+      if (!S.failed) { S.saveFail = false; if (S.date === date && !dirty) S.saveMsg = "已儲存 " + nowHM(); setStatus(); }
     }, function (e) {
-      saving = null; dirty = true;
-      S.saveMsg = (e && e.message ? e.message + "，" : "") + "點這裡重試"; S.saveFail = true; setStatus();
+      delete lastSaved[date];
+      S.failed = { cid: cid, date: date, entry: entry };
+      S.saveMsg = FLJ.shortDate(date) + " 沒存到" + (e && e.message ? "（" + e.message + "）" : "") + "，點這裡重試";
+      S.saveFail = true; setStatus();
     });
-    return saving;
+  }
+
+  function retry() {
+    var f = S.failed; if (!f) return;
+    S.failed = null; S.saveFail = false; S.saveMsg = "儲存中…"; setStatus();
+    lastSaved[f.date] = JSON.stringify(f.entry);
+    queue = queue.then(function () { return send(f.cid, f.date, f.entry); });
   }
 
   function setStatus() {
@@ -190,14 +242,11 @@
   function curWeek() { return FLJ.weekOf(FLJ.dayIndex(S.cohort.week0, S.maxDate)); }
 
   function openWeek(w) {
-    flush().then(function () {
-      S.screen = "loading"; render();
-      return API.call("getWeek", { cohortId: S.cohort.id, week: w });
-    }).then(function (r) {
-      S.week = w; S.weekDays = {};
-      (r.days || []).forEach(function (x) { S.weekDays[x.date] = x.entry; });
-      go("week");
-    }).catch(showError);
+    flush();
+    S.week = w;
+    if (S.loaded[w]) { go("week"); window.scrollTo(0, 0); return; }
+    S.screen = "loading"; render();
+    fetchWeek(w).then(function () { go("week"); window.scrollTo(0, 0); }).catch(showError);
   }
 
   function vWeek() {
@@ -213,7 +262,7 @@
     for (var d = 0; d < 7; d++) {
       var ds = FLJ.addDays(first, d), name = "週" + wdOf(ds);
       if (ds > S.maxDate) { rows += '<div class="dayrow future"><span class="dname">' + name + '</span><span class="hint">還沒到</span></div>'; continue; }
-      var e = S.weekDays[ds], chips;
+      var e = S.cache[ds], chips;
       if (!e) chips = '<span class="hint">沒有記錄，點這裡補記</span>';
       else {
         var mins = e.exercise.reduce(function (s, x) { return s + (Number(x.min) || 0); }, 0);
@@ -360,7 +409,7 @@
   });
 
   app.addEventListener("click", function (ev) {
-    if (ev.target.id === "status" && S.saveFail) { dirty = true; flush(); }
+    if (ev.target.id === "status" && S.saveFail) retry();
   });
 
   // 文字欄位：打字時只更新資料不重畫（才不會打斷輸入），停下來就自動存
