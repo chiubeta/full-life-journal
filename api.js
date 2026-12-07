@@ -9,7 +9,7 @@
 
   /* ---------- 真的：每次帶 LINE ID token，後端自己驗證是誰 ---------- */
   function real() {
-    var KEY = "flj-relogin";
+    var KEY = "flj-relogin", firstCall = true;
     // 登入回來的網址會多 code、state 這些參數，再登入一次時拿掉，免得用到舊的
     function cleanUrl() {
       var u = new URL(location.href);
@@ -18,6 +18,7 @@
     }
     // ID token 過期時重新登入：先登出再登入，LINE 才會發新的 token；連續兩次還不行就停下來，不要一直轉圈
     function relogin() {
+      if (window.FLJ_PERSIST) window.FLJ_PERSIST();
       var n = 0; try { n = Number(sessionStorage.getItem(KEY) || 0); } catch (e) {}
       if (n >= 2) { try { sessionStorage.removeItem(KEY); } catch (e) {} return Promise.reject(err("auth", "登入一直沒有成功，請把這個頁面關掉，再重新打開一次")); }
       try { sessionStorage.setItem(KEY, String(n + 1)); } catch (e) {}
@@ -40,8 +41,13 @@
         var token = liff.getIDToken();
         if (!token || expired()) return relogin();
         var body = Object.assign({ action: action, idToken: token }, payload || {});
-        return fetch(cfg.apiUrl, { method: "POST", body: JSON.stringify(body) })
-          .then(function (r) { return r.json(); }, function () { throw err("network", "連不上網路，請稍後再試"); })
+        var controller = new AbortController(), timeout = firstCall ? 45000 : 20000;
+        firstCall = false;
+        var timer = setTimeout(function () { controller.abort(); }, timeout);
+        return fetch(cfg.apiUrl, { method: "POST", body: JSON.stringify(body), signal: controller.signal })
+          .then(function (r) { return r.json(); }).then(function (j) { clearTimeout(timer); return j; }, function (e) {
+            clearTimeout(timer); throw err("network", e.name === "AbortError" ? "連線等太久，請重新傳送" : "連不上網路，請稍後再試");
+          })
           .then(function (j) {
             if (j.error === "auth") return relogin();
             try { sessionStorage.removeItem(KEY); } catch (e) {}
@@ -125,7 +131,7 @@
     var actions = {
       bootstrap: function (p) {
         var s = load();
-        var out = { profile: s.profile, enrollments: s.joined ? [cohort] : [], today: today, lineName: "示範學員", cohort: p.cohortId === "demo" ? cohort : (p.cohortId ? null : undefined) };
+        var out = { sub: "Udemo-me", profile: s.profile, enrollments: s.joined ? [cohort] : [], today: today, lineName: "示範學員", cohort: p.cohortId === "demo" ? cohort : (p.cohortId ? null : undefined) };
         if (s.profile && s.joined) { out.week = weekData(FLJ.weekOf(FLJ.dayIndex(cohort.week0, today))); out.week.cohortId = "demo"; }
         return out;
       },
@@ -233,8 +239,11 @@
         need(FLJ.dateAllowed(cohort.week0, p.date, today), "bad_date", "這一天不能記錄");
         var j = FLJ.journalFor(J.journals, FLJ.weekOf(FLJ.dayIndex(cohort.week0, p.date)), null);
         var clean = FLJ.cleanEntry(p.entry, j, J.common.tally);
+        mem.versions = mem.versions || {};
+        if ((mem.versions[p.date] || 0) > p.version) return { stale: true, version: mem.versions[p.date], entry: mem.entries[p.date] };
+        mem.versions[p.date] = p.version;
         mem.entries[p.date] = clean; save();
-        return { entry: clean, savedAt: new Date().toTimeString().slice(0, 8) };
+        return { entry: clean, version: p.version, savedAt: new Date().toTimeString().slice(0, 8) };
       }
     };
     return {
@@ -251,4 +260,8 @@
   }
 
   window.FLJ_API = demo ? fake() : real();
+  var call = window.FLJ_API.call;
+  window.FLJ_API.call = function (action, payload) {
+    return call(action, payload).then(function (r) { return FLJ.cleanResponse(r, ""); });
+  };
 })();

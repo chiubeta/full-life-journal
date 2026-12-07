@@ -1,4 +1,4 @@
-/* 由 tools/build.mjs 從 journals.json 產生，請改 journals.json 再重跑，不要直接改這裡 */
+/* 日誌設定；本次修補直接維護此檔，含份量說明 */
 window.FLJ_JOURNALS = {
  "_note": "照紙本 REV0725 整理。2026-12-05 定案：每餐份數只是「建議」，App 上當提醒顯示；學員實際填的是每餐吃了什麼（文字），再以整天為單位填各類別總共吃了幾份（tally）。min/max＝建議份數；min 為 0＝可有可無；opt=true＝那一餐可吃可不吃；group=either＝二選一。",
  "common": {
@@ -13,7 +13,8 @@ window.FLJ_JOURNALS = {
   "tally": [
    {
     "k": "veg",
-    "label": "蔬菜"
+    "label": "蔬菜",
+    "example": "一份蔬菜＝煮熟半碗"
    },
    {
     "k": "fruit",
@@ -33,11 +34,13 @@ window.FLJ_JOURNALS = {
    },
    {
     "k": "fat",
-    "label": "好脂肪"
+    "label": "好脂肪",
+    "example": "例如橄欖油、無調味堅果；份量依教練指導"
    },
    {
     "k": "carb",
-    "label": "低升糖碳水化合物"
+    "label": "低升糖碳水化合物",
+    "example": "例如地瓜、糙米；份量依教練指導"
    },
    {
     "k": "grain",

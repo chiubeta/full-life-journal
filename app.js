@@ -4,7 +4,41 @@
   var API = window.FLJ_API, J = window.FLJ_JOURNALS, app = document.getElementById("app");
   var TALLY = J.common.tally;
   var S = { screen: "loading" };
-  var saveTimer = null, queue = Promise.resolve(), dirty = false, lastSaved = {};
+  var saveTimer = null, queue = Promise.resolve(), dirty = false;
+  var pending = {}, records = {}, owner = "", draining = false, storageWarn = "";
+  var STORE = "flj-draft-v2|", RETAIN = 14 * 86400000;
+  function recordKey(cid, kind, date) { return STORE + encodeURIComponent(owner) + "|" + encodeURIComponent(cid) + "|" + kind + "|" + date; }
+  function writeRecord(key, value) {
+    value.touched = Date.now(); records[key] = value;
+    try { localStorage.setItem(key, JSON.stringify(value)); }
+    catch (e) { storageWarn = "手機儲存空間不足，請保持頁面開啟並重新傳送"; }
+  }
+  function restoreRecords() {
+    try {
+      Object.keys(localStorage).forEach(function (key) {
+        if (key.indexOf(STORE) !== 0) return;
+        var r;
+        try { r = JSON.parse(localStorage.getItem(key)); } catch (e) {}
+        if (!r || !r.touched || Date.now() - r.touched > RETAIN) { localStorage.removeItem(key); return; }
+        if (key.indexOf(STORE + encodeURIComponent(owner) + "|") !== 0) return;
+        records[key] = r;
+        if (r.pending) pending[key] = r;
+      });
+    } catch (e) { storageWarn = "手機無法保存草稿，請保持頁面開啟直到同步完成"; }
+  }
+  function dayRecord() {
+    var key = recordKey(S.cohort.id, "day", S.date);
+    return records[key] || { cid: S.cohort.id, date: S.date, forms: { meals: {} } };
+  }
+  function persistDay(send) {
+    if (!owner || !S.cohort || !S.date || !S.entry) return;
+    var key = recordKey(S.cohort.id, "day", S.date), r = dayRecord();
+    if (send || r.pending) r.entry = clone(S.entry); else delete r.entry;
+    r.forms = S.forms || { meals: {} };
+    if (send) { r.version = Math.max(Date.now(), (r.version || 0) + 1); r.pending = true; pending[key] = r; }
+    writeRecord(key, r); setStatus();
+  }
+  window.FLJ_PERSIST = function () { if (dirty) persistDay(true); else persistDay(false); readDraft(); };
   var MOOD_EMOJI = { "很有精神": "😄", "還不錯": "🙂", "普通": "😐", "有點累": "😪", "很疲憊": "😫" };
 
   // 教練後台（?coach=1）用自己的畫面，這裡的操作都不掛上去
@@ -39,6 +73,7 @@
 
   function route(b, wanted) {
     S.boot = b; S.today = b.today;
+    if (!owner) { owner = b.sub || (API.demo ? "Udemo-me" : ""); if (owner) restoreRecords(); }
     var joined = b.enrollments || [];
     var target = b.cohort || null;
     if (target && !joined.some(function (x) { return x.id === target.id; })) {
@@ -54,7 +89,8 @@
 
   function openCohort(c) {
     S.cohort = c; lsSet("flj-cohort", c.id);
-    S.cache = {}; S.loaded = {}; S.prevBefore = {}; lastSaved = {};
+    S.cache = {}; S.loaded = {}; S.prevBefore = {};
+    S.mDraft = null;
     S.allLoaded = false; S.body = null; S.full = {}; S.extraWeeks = []; S.viewer = null; S.uploading = {};
     var last = FLJ.addDays(c.week0, (FLJ.LAST_WEEK + 1) * 7 - 1);
     if (FLJ.dayIndex(c.week0, S.today) < 0) return go("before");
@@ -62,6 +98,7 @@
     // 啟動時後端已經順便帶回這一週，不用再問一次
     if (S.boot.week && S.boot.week.cohortId === c.id) { absorbWeek(S.boot.week); S.boot.week = null; }
     loadDay(S.maxDate);
+    drain();
   }
 
   function go(screen) { S.screen = screen; render(); }
@@ -77,7 +114,10 @@
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
 
   function absorbWeek(r) {
-    (r.days || []).forEach(function (x) { S.cache[x.date] = x.entry; });
+    (r.days || []).forEach(function (x) {
+      var local = records[recordKey(S.cohort.id, "day", x.date)];
+      S.cache[x.date] = local && local.entry ? clone(local.entry) : x.entry;
+    });
     S.loaded[r.week] = true;
     S.prevBefore[r.week] = r.prevSleep || null;
   }
@@ -97,12 +137,15 @@
     var saved = S.cache[date];
     S.date = date;
     S.journal = FLJ.journalFor(J.journals, wkOf(date), S.cohort.schedule);
-    S.entry = saved ? clone(saved) : FLJ.emptyEntry();
-    lastSaved[date] = JSON.stringify(S.entry);
+    var local = records[recordKey(S.cohort.id, "day", date)];
+    S.entry = FLJ.cleanEntry(local && local.entry ? clone(local.entry) : saved || FLJ.emptyEntry(), S.journal, TALLY);
+    S.forms = local && local.forms ? local.forms : { meals: {} };
+    S.forms.meals = S.forms.meals || {};
+    if (local && local.entry) S.cache[date] = clone(S.entry);
     S.prefilled = false;
-    var prev = saved ? null : prevSleepFor(date);
+    var prev = saved || (local && local.entry) ? null : prevSleepFor(date);
     if (prev) { S.entry.sleep = { bed: prev.bed, wake: prev.wake }; S.prefilled = true; }
-    S.editing = null; S.exForm = null;
+    S.editing = Object.keys(S.forms.meals)[0] || null; S.exForm = S.forms.ex || null;
     if (!S.saveFail) S.saveMsg = "";
     go("day");
     window.scrollTo(0, 0);
@@ -123,48 +166,56 @@
   }
 
   function changed() {
-    dirty = true; if (!S.saveFail) { S.saveMsg = "儲存中…"; setStatus(); }
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(flush, 1500); // 停手 1.5 秒才送一次，連點喝水、加減份數只會存一次
+    dirty = true; S.saveMsg = "儲存中…";
+    S.cache[S.date] = clone(S.entry);
+    persistDay(true);
+    clearTimeout(saveTimer); saveTimer = setTimeout(flush, 1500);
   }
-
-  // 存檔排隊送：當下就把「哪一天、什麼內容」拍下來，之後換天也不會存錯日子
   function flush() {
     clearTimeout(saveTimer);
-    if (!dirty || !S.cohort || !S.date) return queue;
-    dirty = false;
-    var date = S.date, entry = clone(S.entry), text = JSON.stringify(entry), cid = S.cohort.id;
-    S.cache[date] = entry;
-    if (text === lastSaved[date]) { if (!S.saveFail) { S.saveMsg = "已儲存 " + nowHM(); setStatus(); } return queue; } // 改回原樣就不送
-    lastSaved[date] = text;
-    queue = queue.then(function () { return send(cid, date, entry); });
+    if (dirty) { persistDay(true); dirty = false; }
+    return drain();
+  }
+  function drain() {
+    if (draining || !owner) return queue;
+    draining = true;
+    var keys = Object.keys(pending);
+    queue = keys.reduce(function (chain, key) {
+      return chain.then(function () {
+        var r = pending[key]; if (!r) return;
+        var version = r.version, entry = clone(r.entry);
+        return API.call("saveDay", { cohortId: r.cid, date: r.date, entry: entry, version: version }).then(function (result) {
+          var current = pending[key];
+          if (current && current.version === version) {
+            delete pending[key]; current.pending = false; delete current.entry;
+            writeRecord(key, current);
+            if (result.stale && S.cohort.id === r.cid) {
+              S.cache[r.date] = result.entry;
+              if (S.date === r.date && !dirty) { S.entry = FLJ.cleanEntry(result.entry, S.journal, TALLY); render(); }
+              S.saveMsg = "已載入較新的紀錄";
+            } else S.saveMsg = "已儲存 " + nowHM();
+          }
+          setStatus();
+        }, function (e) { S.saveMsg = (e && e.message) || "尚未同步，請重新傳送"; setStatus(); });
+      });
+    }, Promise.resolve()).then(function () {
+      draining = false; setStatus();
+      // 飛行中的版本若已被修改，再送目前最新版；失敗版本保留等手動／網路恢復重試。
+      if (Object.keys(pending).some(function (key) { return keys.indexOf(key) < 0 || pending[key].version > started[key]; })) return drain();
+    });
+    var started = {}; keys.forEach(function (key) { started[key] = pending[key].version; });
     return queue;
   }
-
-  function send(cid, date, entry) {
-    return API.call("saveDay", { cohortId: cid, date: date, entry: entry }).then(function () {
-      if (S.failed && S.failed.date === date) S.failed = null;
-      if (!S.failed) { S.saveFail = false; if (S.date === date && !dirty) S.saveMsg = "已儲存 " + nowHM(); setStatus(); }
-    }, function (e) {
-      delete lastSaved[date];
-      S.failed = { cid: cid, date: date, entry: entry };
-      S.saveMsg = FLJ.shortDate(date) + " 沒存到" + (e && e.message ? "（" + e.message + "）" : "") + "，點這裡重試";
-      S.saveFail = true; setStatus();
-    });
-  }
-
-  function retry() {
-    var f = S.failed; if (!f) return;
-    S.failed = null; S.saveFail = false; S.saveMsg = "儲存中…"; setStatus();
-    lastSaved[f.date] = JSON.stringify(f.entry);
-    queue = queue.then(function () { return send(f.cid, f.date, f.entry); });
-  }
-
+  function retry() { flush(); }
   function setStatus() {
+    S.saveFail = Object.keys(pending).length > 0;
     var el = document.getElementById("status");
-    if (!el) return;
-    el.textContent = S.saveMsg || "";
-    el.className = "status" + (S.saveFail ? " fail" : "");
+    if (el) { el.textContent = storageWarn || S.saveMsg || ""; el.className = "status" + (S.saveFail ? " fail" : ""); }
+    var bar = document.getElementById("syncBar");
+    if (!bar) { bar = document.createElement("button"); bar.id = "syncBar"; bar.className = "sync-bar"; bar.addEventListener("click", retry); document.body.appendChild(bar); }
+    bar.hidden = !S.saveFail && !storageWarn;
+    bar.textContent = storageWarn || "⚠ 還沒同步・重新傳送";
+    document.body.classList.toggle("has-pending", !bar.hidden);
   }
 
   /* ---------- 畫面 ---------- */
@@ -285,7 +336,7 @@
         '<span class="dname">' + name + '</span>' + chips + '</button>';
     }
     return h + '<main class="wrap"><div class="days">' + rows + '</div>' +
-      '<p class="hint" style="text-align:center">🍽 記了幾餐　💧 喝水杯數　🥬 蔬菜份數　🏃 運動</p></main>';
+      '<p class="hint text-center">🍽 記了幾餐　💧 喝水杯數　🥬 蔬菜份數　🏃 運動</p></main>';
   }
 
   /* ---------- 下方分頁：日誌／量身／照片 ---------- */
@@ -379,6 +430,7 @@
     var f = app.querySelector("[data-form=measure]"); if (!f) return;
     S.mDraft.date = f.querySelector("[name=date]").value;
     FLJ.MEASURES.forEach(function (m) { S.mDraft.v[m.k] = f.querySelector('[data-m="' + m.k + '"]').value; });
+    writeRecord(recordKey(S.cohort.id, "measure", S.mWeek), { draft: clone(S.mDraft) });
   }
   // 把正在填的這週放進紀錄裡一起比（還沒存也看得到差距）
   function cmpNow() {
@@ -412,7 +464,7 @@
 
   function vMeasure() {
     var cw = curWeek(), w = S.mWeek, rec = recOf(w);
-    if (!S.mDraft) S.mDraft = draftFor(w);
+    if (!S.mDraft) { var stored = records[recordKey(S.cohort.id, "measure", w)]; S.mDraft = stored ? clone(stored.draft) : draftFor(w); }
     var chips = "";
     for (var i = 0; i <= cw; i++) {
       chips += '<button class="wk' + (i === w ? " on" : "") + (recOf(i) ? " has" : "") + '" data-act="mWeek" data-w="' + i + '"' + (i === w ? ' aria-current="true"' : "") + '>第 ' + i + ' 週</button>';
@@ -477,6 +529,8 @@
     S.mBusy = true; S.mMsg = ""; render();
     var w = S.mWeek;
     API.call("saveMeasure", { cohortId: S.cohort.id, week: w, measure: { date: d.date, v: clear ? {} : v } }).then(function (list) {
+      var key = recordKey(S.cohort.id, "measure", w), stored = records[key];
+      if (!stored || JSON.stringify(stored.draft) === JSON.stringify(d)) { delete records[key]; try { localStorage.removeItem(key); } catch (e) {} }
       S.body.measures = list; S.mBusy = false; S.mConfirm = false;
       if (S.mWeek === w) { S.mDraft = draftFor(w); S.mMsg = clear ? "已清除" : "已儲存 " + nowHM(); }
       render();
@@ -492,7 +546,7 @@
     return ws.sort(function (a, b) { return a - b; });
   }
   function firstPhotoWeek() { var ws = photoWeeksHad(); return ws.length ? ws[0] : null; }
-  function thumbSrc(p) { return "data:image/jpeg;base64," + p.thumb; }
+  function thumbSrc(p) { return FLJ.safePhoto("data:image/jpeg;base64," + p.thumb); }
   function fullKey(w, pose) { return w + "|" + pose; }
 
   function vPhotos() {
@@ -551,7 +605,7 @@
     var ph = photoOf(w, p.k);
     if (!ph) return '<figure class="nofig"><div>沒有拍</div><figcaption>第 ' + w + ' 週</figcaption></figure>';
     var key = fullKey(w, p.k);
-    return '<figure><button data-act="viewPhoto" data-w="' + w + '" data-p="' + p.k + '" aria-label="放大第 ' + w + ' 週' + p.label + '"><img data-full="' + key + '" src="' + (S.full[key] || thumbSrc(ph)) + '" alt=""></button>' +
+    return '<figure><button data-act="viewPhoto" data-w="' + w + '" data-p="' + p.k + '" aria-label="放大第 ' + w + ' 週' + p.label + '"><img data-full="' + key + '" src="' + FLJ.safePhoto(S.full[key] || thumbSrc(ph)) + '" alt=""></button>' +
       '<figcaption>第 ' + w + ' 週・' + esc(FLJ.shortDate(ph.date)) + '</figcaption></figure>';
   }
 
@@ -561,7 +615,7 @@
     var key = fullKey(v.w, v.pose);
     return '<div class="viewer" role="dialog" aria-modal="true" aria-label="第 ' + v.w + ' 週' + p.label + '">' +
       '<div class="vbar"><b>第 ' + v.w + ' 週・' + p.label + '　<small>' + esc(FLJ.shortDate(ph.date)) + '</small></b><button class="link light" data-act="closeViewer" data-focus>關閉</button></div>' +
-      '<div class="vimg"><img data-full="' + key + '" src="' + (S.full[key] || thumbSrc(ph)) + '" alt="第 ' + v.w + ' 週' + p.label + '照片"></div>' +
+      '<div class="vimg"><img data-full="' + key + '" src="' + FLJ.safePhoto(S.full[key] || thumbSrc(ph)) + '" alt="第 ' + v.w + ' 週' + p.label + '照片"></div>' +
       '<div class="vbar"><label class="btn ghost">重拍<input type="file" accept="image/*" data-up="' + key + '" class="vh"></label>' +
       '<button class="btn danger" data-act="delPhoto">' + (v.confirm ? "確定刪除？" : "刪除") + '</button></div></div>';
   }
@@ -575,9 +629,15 @@
       S.fetching[key] = true;
       var p = key.split("|");
       API.call("getPhoto", { cohortId: S.cohort.id, week: Number(p[0]), pose: p[1] }).then(function (r) {
-        S.full[key] = "data:image/jpeg;base64," + r.data;
+        S.full[key] = FLJ.safePhoto("data:image/jpeg;base64," + r.data);
+        if (!S.full[key]) throw new Error("照片格式不正確");
         Array.prototype.forEach.call(app.querySelectorAll('img[data-full="' + key + '"]'), function (el) { el.src = S.full[key]; });
-      }, function () {}).then(function () { delete S.fetching[key]; });
+      }).catch(function () {
+        S.pMsg = "大照片暫時下載不了，請關閉照片後再打開試一次";
+        var notice = document.getElementById("photoNotice");
+        if (!notice) { notice = document.createElement("p"); notice.id = "photoNotice"; notice.className = "photo-notice"; notice.setAttribute("role", "alert"); app.appendChild(notice); }
+        notice.textContent = S.pMsg;
+      }).then(function () { delete S.fetching[key]; });
     });
   }
 
@@ -592,16 +652,30 @@
   }
   function readImage(file) {
     return new Promise(function (ok, no) {
-      var url = URL.createObjectURL(file), img = new Image();
-      img.onload = function () {
-        var full = shrink(img, 1280, 0.82);
-        if (full.length > 1400000) full = shrink(img, 1280, 0.6);
-        var thumb = shrink(img, 360, 0.7);
-        if (thumb.length > 44000) thumb = shrink(img, 240, 0.6);
-        URL.revokeObjectURL(url); ok({ data: full, thumb: thumb });
-      };
-      img.onerror = function () { URL.revokeObjectURL(url); no(new Error("這個檔案打不開，請選一張照片")); };
-      img.src = url;
+      var url, img, timer;
+      function photoError(message) { var e = new Error(message); e.photoMessage = true; return e; }
+      function finish(e, value) { clearTimeout(timer); if (url) URL.revokeObjectURL(url); if (img) { img.onload = null; img.onerror = null; } if (e) no(e.photoMessage ? e : new Error("照片處理不了，請換一張照片再試一次")); else ok(value); }
+      try {
+        if (file.size > 25 * 1024 * 1024) throw photoError("照片超過 25MB，請換一張較小的照片");
+        url = URL.createObjectURL(file); img = new Image();
+        timer = setTimeout(function () { finish(photoError("照片處理等太久，請換一張照片")); }, 20000);
+        img.onload = function () {
+          try {
+            if (!img.naturalWidth || img.naturalWidth * img.naturalHeight > 40000000) throw photoError("照片超過 4000 萬像素，請換一張較小的照片");
+            function compress(max, limit, quality) {
+              var data;
+              for (var i = 0; i < 5; i++) {
+                data = shrink(img, Math.round(max * Math.pow(0.8, i)), quality - i * 0.1);
+                if (data.length <= limit && FLJ.safePhoto("data:image/jpeg;base64," + data)) return data;
+              }
+              throw photoError("照片還是太大，請換一張照片");
+            }
+            finish(null, { data: compress(1280, 1200000, 0.82), thumb: compress(360, 44000, 0.7) });
+          } catch (e) { finish(e); }
+        };
+        img.onerror = function () { finish(photoError("這個檔案打不開，請選一張照片")); };
+        img.src = url;
+      } catch (e) { finish(e); }
     });
   }
 
@@ -653,7 +727,7 @@
 
   function cMeals(j, e, isToday) {
     return '<div class="meals">' + j.meals.map(function (m) {
-      var x = e.meals[m.k], done = !!(x && x.food), tip = FLJ.mealTip(m);
+      var x = S.forms.meals[m.k] || e.meals[m.k], done = !!(x && x.food), tip = FLJ.mealTip(m);
       var when = m.opt ? "可吃可不吃" : "";
       if (S.editing === m.k) {
         var t = x && x.time ? x.time : (isToday ? nowHM() : "");
@@ -661,7 +735,7 @@
           '<div class="row-head"><h2>' + esc(m.name) + '</h2><span class="hint">' + when + '</span></div>' +
           '<label class="field"><span>吃了什麼</span><textarea name="food" rows="2" maxlength="' + FLJ.LIMITS.food + '" placeholder="例：生菜、雞胸肉、味噌湯" data-focus>' + esc(x ? x.food : "") + '</textarea></label>' +
           '<label class="field inline"><span>時間</span><input name="time" type="time" value="' + esc(t) + '"></label>' +
-          '<div class="tip">建議　' + esc(tip) + '</div>' +
+          '<div class="tip">建議　' + esc(tip) + '</div><p class="hint">草稿保存在這支手機，按儲存才會加入日誌</p>' +
           '<div class="actions">' + (done ? '<button type="button" class="btn ghost" data-act="clearMeal" data-k="' + m.k + '">清除</button>' : "") +
           '<button type="button" class="btn ghost" data-act="cancel">取消</button><button type="submit" class="btn">儲存</button></div></form>';
       }
@@ -679,13 +753,13 @@
     var rows = FLJ.dailyTotals(j, TALLY).map(function (t) {
       var v = e.tally[t.k] || 0, top = Math.max(t.min, 1);
       var pct = Math.min(100, Math.round(v / top * 100));
-      return '<div class="tally"><div class="grow"><div class="tl"><span>' + esc(t.label) + '</span><span class="hint">建議 ' + esc(t.text) + '</span></div>' +
-        '<div class="bar"><i style="width:' + pct + '%"></i></div></div>' +
+      return '<div class="tally"><div class="grow"><div class="tl"><span>' + esc(t.label) + '</span><span class="hint">建議 ' + esc(t.text) + '</span></div><p class="hint">' + esc(t.example || '') + '</p>' +
+        '<progress class="bar" max="100" value="' + pct + '" aria-label="' + esc(t.label) + '達成比例"></progress></div>' +
         '<button class="round" data-act="dec" data-k="' + t.k + '" aria-label="' + esc(t.label) + '減一份"' + (v ? "" : " disabled") + '>' + MINUS + '</button>' +
         '<b class="num">' + v + '</b>' +
         '<button class="round on" data-act="inc" data-k="' + t.k + '" aria-label="' + esc(t.label) + '加一份">' + PLUS + '</button></div>';
     }).join("");
-    return '<section class="card"><h2>今天總共吃了幾份</h2><p class="hint">一天結束前，整天加起來填一次就好</p>' + rows + '</section>';
+    return '<section class="card"><h2>今天總共吃了幾份</h2><p class="hint">一天結束前，整天加起來填一次就好。一份蔬菜＝煮熟半碗；其他份量請依教練指導</p>' + rows + '</section>';
   }
 
   function cExercise(e) {
@@ -698,13 +772,13 @@
     var form = "";
     if (S.exForm) {
       var f = S.exForm;
-      form = '<form class="exform" data-form="ex"><div class="segs">' +
+      form = '<form class="exform" data-form="ex"><p class="hint">草稿保存在這支手機，按加入才會記入日誌</p><div class="segs">' +
         Object.keys(FLJ.EX_TYPES).map(function (k) {
           return '<label class="seg"><input type="radio" name="type" value="' + k + '"' + (f.type === k ? " checked" : "") + '><span>' + FLJ.EX_TYPES[k] + '</span></label>';
         }).join("") + '</div>' +
-        '<label class="field"><span>項目</span><input name="item" maxlength="' + FLJ.LIMITS.item + '" placeholder="例：快走、深蹲" data-focus></label>' +
-        '<div class="two"><label class="field"><span>分鐘</span><input name="min" type="number" inputmode="numeric" min="0" max="600"></label>' +
-        '<label class="field"><span>時間</span><input name="time" type="time" value="' + esc(S.date === S.today ? nowHM() : "") + '"></label></div>' +
+        '<label class="field"><span>項目</span><input name="item" maxlength="' + FLJ.LIMITS.item + '" placeholder="例：快走、深蹲" value="' + esc(f.item || "") + '" data-focus></label>' +
+        '<div class="two"><label class="field"><span>分鐘</span><input name="min" type="number" inputmode="numeric" min="0" max="600" value="' + esc(f.min || "") + '"></label>' +
+        '<label class="field"><span>時間</span><input name="time" type="time" value="' + esc(f.time || (S.date === S.today ? nowHM() : "")) + '"></label></div>' +
         '<div class="actions"><button type="button" class="btn ghost" data-act="exCancel">取消</button><button type="submit" class="btn">加入</button></div></form>';
     }
     return '<section class="card"><h2>運動</h2><p class="hint">' + esc(ex.after) + '</p>' +
@@ -740,7 +814,7 @@
       case "week": return openWeek(Number(b.getAttribute("data-w")));
       case "openDay": return loadDay(b.getAttribute("data-d"));
       case "tab": return openTab(b.getAttribute("data-tab"));
-      case "mWeek": S.mWeek = Number(b.getAttribute("data-w")); S.mDraft = null; S.mMsg = ""; S.mErr = ""; S.mConfirm = false; render(); return;
+      case "mWeek": readDraft(); S.mWeek = Number(b.getAttribute("data-w")); S.mDraft = null; S.mMsg = ""; S.mErr = ""; S.mConfirm = false; render(); return;
       case "mClear": if (!S.mConfirm) { S.mConfirm = true; render(); return; } return saveMeasure(true);
       case "viewPhoto": S.viewer = { w: Number(b.getAttribute("data-w")), pose: b.getAttribute("data-p"), confirm: false }; render(); return;
       case "closeViewer": S.viewer = null; render(); return;
@@ -751,11 +825,11 @@
       case "water": var n = Number(b.getAttribute("data-n")); e.water = e.water === n ? n - 1 : n; break;
       case "edit": S.editing = k; S.exForm = null; render(); return;
       case "cancel": S.editing = null; render(); return;
-      case "clearMeal": delete e.meals[k]; S.editing = null; break;
+      case "clearMeal": delete S.forms.meals[k]; delete e.meals[k]; S.editing = null; break;
       case "inc": e.tally[k] = Math.min(FLJ.LIMITS.tally, (e.tally[k] || 0) + 1); break;
       case "dec": e.tally[k] = Math.max(0, (e.tally[k] || 0) - 1); if (!e.tally[k]) delete e.tally[k]; break;
       case "mood": var v = b.getAttribute("data-v"); e.mood.pick = e.mood.pick === v ? "" : v; break;
-      case "exAdd": S.exForm = { type: "cardio" }; S.editing = null; render(); return;
+      case "exAdd": S.exForm = S.forms.ex || { type: "cardio" }; S.editing = null; render(); return;
       case "exCancel": S.exForm = null; render(); return;
       case "delEx": e.exercise.splice(Number(b.getAttribute("data-i")), 1); break;
       default: return;
@@ -769,7 +843,22 @@
   });
 
   // 文字欄位：打字時只更新資料不重畫（才不會打斷輸入），停下來就自動存
+  function formInput(ev) {
+    var f = ev.target.closest("form[data-form]"), kind = f && f.getAttribute("data-form");
+    if (kind === "measure") { readDraft(); return; }
+    if (kind !== "meal" && kind !== "ex") return;
+    var fd = new FormData(f), draft = {};
+    if (kind === "meal") {
+      draft = { food: String(fd.get("food") || ""), time: String(fd.get("time") || "") };
+      S.forms.meals[f.getAttribute("data-k")] = draft;
+    } else {
+      ["type", "item", "min", "time"].forEach(function (k) { draft[k] = String(fd.get(k) || ""); });
+      S.forms.ex = draft; S.exForm = draft;
+    }
+    persistDay(false);
+  }
   app.addEventListener("input", function (ev) {
+    formInput(ev);
     var mk = ev.target.getAttribute("data-m");
     if (mk) { readDraft(); S.mMsg = ""; updateCmp(); return; }
     var f = ev.target.getAttribute("data-field");
@@ -781,6 +870,7 @@
     changed();
   });
   app.addEventListener("change", function (ev) {
+    formInput(ev);
     var up = ev.target.getAttribute("data-up");
     if (up && ev.target.files && ev.target.files[0]) return uploadPhoto(up, ev.target.files[0]);
     if (ev.target.id === "extraWeek" && ev.target.value !== "") { S.extraWeeks.push(Number(ev.target.value)); render(); return; }
@@ -797,12 +887,12 @@
       var k = form.getAttribute("data-k"), food = String(fd.get("food") || "").trim();
       if (food) S.entry.meals[k] = { food: food.slice(0, FLJ.LIMITS.food), time: String(fd.get("time") || "") };
       else delete S.entry.meals[k];
-      S.editing = null;
+      delete S.forms.meals[k]; S.editing = null;
     }
     if (kind === "ex") {
       var item = String(fd.get("item") || "").trim(), min = Number(fd.get("min") || 0);
       if (item || min) S.entry.exercise.push({ type: String(fd.get("type") || "cardio"), item: item, min: min, time: String(fd.get("time") || "") });
-      S.exForm = null;
+      delete S.forms.ex; S.exForm = null;
     }
     S.entry = FLJ.cleanEntry(S.entry, S.journal, TALLY);
     render(); changed();
@@ -836,5 +926,7 @@
   // 離開前把還沒存的送出去
   document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") flush(); });
 
+  window.addEventListener("online", retry);
+  window.addEventListener("pagehide", window.FLJ_PERSIST);
   start();
 })();

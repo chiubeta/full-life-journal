@@ -75,7 +75,7 @@
       });
     });
     return tallyCats.filter(function (c) { return t[c.k]; }).map(function (c) {
-      return { k: c.k, label: c.label, min: t[c.k].min, max: t[c.k].max, text: range(t[c.k].min, t[c.k].max) };
+      return { k: c.k, label: c.label, min: t[c.k].min, max: t[c.k].max, example: c.example || "", text: range(t[c.k].min, t[c.k].max) };
     });
   }
 
@@ -325,7 +325,36 @@
   }
   function poseOf(k) { return POSES.filter(function (p) { return p.k === k; })[0] || null; }
 
+  /* API 數值先轉型、限範圍，照片只接受 JPEG data URL。 */
+  function safePhoto(src) {
+    return typeof src === "string" && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(src) ? src : "";
+  }
+  function cleanResponse(value, key) {
+    var ranges = { week: [-1,12], firstWeek: [0,12], lastWeek: [0,12], water: [0,100], students: [0,100000], height: [50,250], photoCount: [0,1000], recDays: [0,91], streak: [0,91], best: [0,91], rec: [0,91], days: [0,91], waterOk: [0,91], vegOk: [0,91], avgWater: [0,100], avgVeg: [0,100], avgSleep: [0,24], exMin: [0,100000], mealsRate: [0,100], min: [0,600], first: [0,1000], last: [0,1000], d: [-1000,1000], p: [-100000,100000], version: [1,9007199254740991] };
+    if (value == null) return value;
+    if (ranges[key] && typeof value !== "object") {
+      var n = Number(value), r = ranges[key];
+      return value !== "" && isFinite(n) && n >= r[0] && n <= r[1] ? n : 0;
+    }
+    if (Array.isArray(value)) return value.map(function (v) { return cleanResponse(v, key === "photoWeeks" || key === "measuredWeeks" ? "week" : ""); });
+    if (typeof value === "object") {
+      var out = {};
+      Object.keys(value).forEach(function (k) {
+        if (k === "__proto__" || k === "constructor" || k === "prototype") return;
+        if (key === "v") {
+          var m = MEASURES.filter(function (x) { return x.k === k; })[0], n = m ? measureVal(m, value[k]) : null;
+          if (n != null) out[k] = n;
+        } else if (key === "tally") {
+          var t = Number(value[k]); out[k] = isFinite(t) && t >= 0 && t <= LIMITS.tally ? t : 0;
+        } else out[k] = cleanResponse(value[k], k);
+      });
+      return out;
+    }
+    return value;
+  }
+
   var api = {
+    safePhoto: safePhoto, cleanResponse: cleanResponse,
     MEASURES: MEASURES, measureVal: measureVal, cleanMeasure: cleanMeasure, diff: diff, compareMeasures: compareMeasures,
     POSES: POSES, photoWeeks: photoWeeks, poseOf: poseOf,
     isRecorded: isRecorded, weekStats: weekStats, streaks: streaks, reviewTips: reviewTips,

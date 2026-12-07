@@ -223,7 +223,7 @@
     function fig(w, p) {
       var x = get(w, p.k);
       if (!x) return '<figure class="nofig"><div>沒有拍</div><figcaption>第 ' + w + ' 週</figcaption></figure>';
-      return '<figure><button data-act="view" data-w="' + w + '" data-p="' + p.k + '" aria-label="放大第 ' + w + ' 週' + p.label + '"><img src="data:image/jpeg;base64,' + x.thumb + '" alt=""></button><figcaption>第 ' + w + ' 週・' + esc(FLJ.shortDate(x.date)) + '</figcaption></figure>';
+      return '<figure><button data-act="view" data-w="' + w + '" data-p="' + p.k + '" aria-label="放大第 ' + w + ' 週' + p.label + '"><img src="' + FLJ.safePhoto("data:image/jpeg;base64," + x.thumb) + '" alt=""></button><figcaption>第 ' + w + ' 週・' + esc(FLJ.shortDate(x.date)) + '</figcaption></figure>';
     }
     var h = '<section class="card"><h2>身形照片</h2><p class="hint">拍過：第 ' + weeks.join("、") + ' 週。' + (weeks.length > 1 ? "左邊第一次、右邊最新" : "") + '</p>';
     FLJ.POSES.forEach(function (p) {
@@ -236,15 +236,20 @@
     var v = C.viewer, x = C.st.photos.filter(function (y) { return y.week === v.w && y.pose === v.p; })[0], key = v.w + "|" + v.p;
     if (!x) return "";
     return '<div class="viewer" role="dialog" aria-modal="true"><div class="vbar"><b>' + esc(C.st.profile.name || "") + '・第 ' + v.w + ' 週・' + FLJ.poseOf(v.p).label + '</b><button class="link light" data-act="closeView">關閉</button></div>' +
-      '<div class="vimg"><img id="vimg" src="' + (C.st.full[key] || "data:image/jpeg;base64," + x.thumb) + '" alt=""></div></div>';
+      '<div class="vimg"><img id="vimg" src="' + FLJ.safePhoto(C.st.full[key] || "data:image/jpeg;base64," + x.thumb) + '" alt=""></div></div>';
   }
   function loadFull() {
     var v = C.viewer, key = v.w + "|" + v.p;
     if (C.st.full[key]) return;
     API.call("coachPhoto", { cohortId: C.ov.cohort.id, sub: C.st.sub, week: v.w, pose: v.p }).then(function (r) {
-      C.st.full[key] = "data:image/jpeg;base64," + r.data;
+      C.st.full[key] = FLJ.safePhoto("data:image/jpeg;base64," + r.data);
+      if (!C.st.full[key]) throw new Error("照片格式不正確");
       var img = document.getElementById("vimg"); if (img && C.viewer && C.viewer.w === v.w && C.viewer.p === v.p) img.src = C.st.full[key];
-    }, function () {});
+    }).catch(function () {
+      var notice = document.getElementById("photoNotice");
+      if (!notice) { notice = document.createElement("p"); notice.id = "photoNotice"; notice.className = "photo-notice"; notice.setAttribute("role", "alert"); app.appendChild(notice); }
+      notice.textContent = "大照片暫時下載不了，請關閉照片後再打開試一次";
+    });
   }
 
   /* ---------- 匯出 CSV（Excel 打得開，有 BOM 中文才不會亂碼） ---------- */
@@ -264,12 +269,18 @@
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
   function sgn(n, pct) { return n == null ? "" : (n > 0 ? "+" : "") + (pct ? n.toFixed(1) + "%" : n); }
+  function studentNo(s) {
+    var text = C.ov.cohort.id + "|" + s.sub, hash = 2166136261;
+    for (var i = 0; i < text.length; i++) { hash ^= text.charCodeAt(i); hash = Math.imul(hash, 16777619); }
+    return ("00000000" + (hash >>> 0).toString(16)).slice(-6);
+
+  }
   function exportPeople() {
-    var o = C.ov, c = o.cohort, KEYS = ["weight", "fat", "muscle", "visceral", "waist"];
-    var head = ["梯次", "姓名", "性別", "生日", "開課時年齡", "身高（公分）", "加入日期", "記錄天數", "量身次數", "照片張數"];
+    var o = C.ov, c = o.cohort, KEYS = FLJ.MEASURES.map(function (m) { return m.k; });
+    var head = ["梯次", "學員編號", "姓名", "性別", "生日", "開課時年齡", "身高（公分）", "加入日期", "記錄天數", "量身次數", "照片張數"];
     KEYS.forEach(function (k) { var m = mOf(k), u = m.unit ? "（" + m.unit + "）" : ""; head.push("第一次" + m.label + u, "最後" + m.label + u, m.label + "變化", m.label + "變化%"); });
     var rows = [head].concat(o.students.map(function (s) {
-      var r = [c.name, s.name, s.sex, s.birthday, age(s.birthday, c.week0), s.height, s.joinedAt, s.recDays, s.measuredWeeks.length, s.photoCount];
+      var r = [c.name, studentNo(s), s.name, s.sex, s.birthday, age(s.birthday, c.week0), s.height, s.joinedAt, s.recDays, s.measuredWeeks.length, s.photoCount];
       KEYS.forEach(function (k) { var x = s.m[k]; r.push(x ? x.first : "", x ? x.last : "", x ? sgn(x.d) : "", x ? sgn(x.p, true) : ""); });
       return r;
     }));
@@ -277,10 +288,13 @@
   }
   function exportMeasures() {
     var o = C.ov, c = o.cohort;
-    var head = ["梯次", "姓名", "第幾週", "量測日期"].concat(FLJ.MEASURES.map(function (m) { return m.label + (m.unit ? "（" + m.unit + "）" : ""); }));
+    var head = ["梯次", "學員編號", "姓名", "第幾週", "量測日期"].concat(FLJ.MEASURES.map(function (m) { return m.label + (m.unit ? "（" + m.unit + "）" : ""); }));
     var rows = [head];
     o.students.forEach(function (s) {
-      s.measures.forEach(function (x) { rows.push([c.name, s.name, x.week, x.date].concat(FLJ.MEASURES.map(function (m) { return x.v[m.k] != null ? x.v[m.k] : ""; }))); });
+      for (var w = 0; w <= 12; w++) {
+        var x = s.measures.filter(function (m) { return m.week === w; })[0];
+        rows.push([c.name, studentNo(s), s.name, w, x ? x.date : ""].concat(FLJ.MEASURES.map(function (m) { return x && x.v[m.k] != null ? x.v[m.k] : ""; })));
+      }
     });
     download(c.id + "_量測總表_" + C.today + ".csv", csv(rows));
   }
