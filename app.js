@@ -4,7 +4,7 @@
   var API = window.FLJ_API, J = window.FLJ_JOURNALS, app = document.getElementById("app");
   var TALLY = J.common.tally;
   var S = { screen: "loading" };
-  var saveTimer = null, retryTimer = null, queue = Promise.resolve(), dirty = false;
+  var saveTimer = null, retryTimer = null, noticeTimer = null, queue = Promise.resolve(), dirty = false;
   var pending = {}, records = {}, owner = "", draining = false, storageWarn = "";
   var STORE = "flj-draft-v2|", RETAIN = 14 * 86400000;
   function recordKey(cid, kind, date) { return STORE + encodeURIComponent(owner) + "|" + encodeURIComponent(cid) + "|" + kind + "|" + date; }
@@ -145,7 +145,6 @@
     var prev = saved || (local && local.entry) ? null : prevSleepFor(date);
     if (prev) S.entry.sleep = { bed: prev.bed, wake: prev.wake };
     S.editing = Object.keys(S.forms.meals)[0] || null; S.exForm = S.forms.ex || null;
-    if (!S.saveFail) S.saveMsg = "";
     go("day");
     window.scrollTo(0, 0);
   }
@@ -165,9 +164,10 @@
   }
 
   function changed() {
-    dirty = true; S.saveMsg = "";
+    dirty = true;
     S.cache[S.date] = clone(S.entry);
     persistDay(true);
+    if (S.screen === "day") updateDayChecklist();
     clearTimeout(saveTimer); saveTimer = setTimeout(flush, 1500);
   }
   function flush() {
@@ -195,8 +195,10 @@
             if (result.stale && S.cohort && S.cohort.id === r.cid) {
               S.cache[r.date] = result.entry;
               if (S.date === r.date && !dirty) { S.entry = FLJ.cleanEntry(result.entry, S.journal, TALLY); render(); }
-              S.saveMsg = "已載入較新的紀錄";
-            } else S.saveMsg = "已儲存 " + nowHM();
+              S.syncNotice = "已載入較新的紀錄";
+              clearTimeout(noticeTimer);
+              noticeTimer = setTimeout(function () { S.syncNotice = ""; setStatus(); }, 4000);
+            }
           }
           setStatus();
         }, function (e) {
@@ -216,9 +218,7 @@
   }
   function retry() { flush(); }
   function setStatus() {
-    S.saveFail = Object.keys(pending).length > 0;
-    var el = document.getElementById("status");
-    if (el) el.textContent = S.saveFail ? "" : S.saveMsg || "";
+    var hasPending = Object.keys(pending).length > 0;
     var bar = document.getElementById("syncBar");
     if (!bar) {
       bar = document.createElement("div");
@@ -229,9 +229,9 @@
       bar.lastChild.addEventListener("click", retry);
       document.body.appendChild(bar);
     }
-    var syncError = S.saveFail && S.syncError;
-    bar.hidden = !S.saveFail && !storageWarn;
-    var text = storageWarn || syncError || "同步中，可繼續填寫";
+    var syncError = hasPending && S.syncError;
+    bar.hidden = !hasPending && !storageWarn && !S.syncNotice;
+    var text = storageWarn || syncError || (hasPending ? "同步中，可繼續填寫" : S.syncNotice || "");
     if (bar.firstChild.textContent !== text) bar.firstChild.textContent = text;
     bar.lastChild.hidden = !syncError;
     document.body.classList.toggle("has-pending", !bar.hidden);
@@ -245,6 +245,7 @@
     if (S.viewer && (S.screen === "photos" || S.screen === "compare")) html += vViewer();
     app.className = tab ? "has-tabs" : "";
     app.innerHTML = html;
+    if (S.screen === "day") updateDayChecklist();
     if (S.screen === "compare" || S.viewer) loadVisibleFull();
     setStatus();
     var f = focusSelector && app.querySelector(focusSelector); if (f) f.focus();
@@ -320,9 +321,44 @@
       (isToday ? "" : '<button data-act="today">回到今天</button>') +
       '<button data-act="next"' + (canNext ? "" : " disabled") + '>後一天 ›</button></nav>' +
       '<button class="weekbtn" data-act="week" data-w="' + wk + '">看第 ' + wk + ' 週總覽 ›</button></header>';
-    h += '<main class="wrap">' + '<p id="status" class="status" aria-live="polite"></p>';
+    h += '<main class="wrap">' + cDayChecklist();
     h += cSleep(e) + (j.extras || []).map(function (x) { return cExtra(x, e); }).join("") + cWater(e) + cMeals(j, e, isToday) + cTally(j, e) + cExercise(e) + cSupplement(e) + cMood(e);
     return h + '<p class="foot">' + esc(S.cohort.name) + (API.demo ? '・示範模式（資料只存在這支手機）' : "") + '</p></main>';
+  }
+
+  function daySections() {
+    var e = S.entry, j = S.journal;
+    function section(key, label, filled, optional) {
+      return { key: key, label: label, state: filled ? "done" : optional ? "optional" : "pending" };
+    }
+    return [
+      section("sleep", "作息", FLJ.sleepHours(e.sleep.bed, e.sleep.wake) != null),
+      section("water", "喝水", e.water > 0),
+      section("meals", "餐點", j.meals.every(function (m) { return m.opt || (e.meals[m.k] && e.meals[m.k].food); })),
+      section("tally", "總份數", visibleTally(j).some(function (t) { return e.tally[t.k] > 0; })),
+      section("exercise", "運動", e.exercise.length > 0, true),
+      section("mood", "心情", e.mood.pick || e.mood.note.trim(), true)
+    ];
+  }
+
+  var DAY_STATE_TEXT = { pending: "待填", done: "已填", optional: "選填" };
+
+  function cDayChecklist() {
+    return '<nav class="card day-checklist" aria-labelledby="day-checklist-title"><h2 id="day-checklist-title">填寫清單</h2><div class="day-checklist-grid">' +
+      daySections().map(function (s) {
+        return '<button type="button" data-act="daySection" data-k="' + esc(s.key) + '" aria-controls="day-' + esc(s.key) + '" data-fill-state="' + s.state + '">' +
+          '<b>' + esc(s.label) + '</b><span>' + DAY_STATE_TEXT[s.state] + '</span></button>';
+      }).join("") + '</div></nav>';
+  }
+
+  function updateDayChecklist() {
+    daySections().forEach(function (s) {
+      var button = app.querySelector('[data-act="daySection"][data-k="' + s.key + '"]');
+      if (button && button.getAttribute("data-fill-state") !== s.state) {
+        button.setAttribute("data-fill-state", s.state);
+        button.lastElementChild.textContent = DAY_STATE_TEXT[s.state];
+      }
+    });
   }
 
   /* ---------- 一週總覽 ---------- */
@@ -730,16 +766,24 @@
     }, function (e) { S.pMsg = "沒刪掉（" + ((e && e.message) || "請再試一次") + "）"; render(); });
   }
 
+  function daySectionOpen(key, classes) {
+    return '<section class="day-section ' + classes + '" id="day-' + esc(key) + '" tabindex="-1" aria-labelledby="day-title-' + esc(key) + '">';
+  }
+
+  function dayHeading(key, title) {
+    return '<h2 id="day-title-' + esc(key) + '">' + esc(title) + '</h2>';
+  }
+
   function cSleep(e) {
     var hrs = FLJ.sleepHours(e.sleep.bed, e.sleep.wake);
-    return '<section class="card"><div class="fox-heading"><div><h2>作息</h2>' +
+    return daySectionOpen("sleep", "card") + '<div class="fox-heading"><div>' + dayHeading("sleep", "作息") +
       (hrs != null ? '<div class="hint">睡了 <b>' + hrs + '</b> 小時</div>' : "") + '</div>' + fox("sleep") + '</div>' +
       '<div class="two"><label class="field"><span>昨晚睡覺</span><input type="time" data-field="sleep.bed" value="' + esc(e.sleep.bed) + '"></label>' +
       '<label class="field"><span>今早起床</span><input type="time" data-field="sleep.wake" value="' + esc(e.sleep.wake) + '"></label></div></section>';
   }
 
   function cExtra(x, e) {
-    return '<section class="card row-card"><h2 class="grow">' + esc(x.label) + '</h2>' +
+    return daySectionOpen(x.k, "card row-card") + dayHeading(x.k, x.label) +
       '<button class="check' + (e.lemon ? " on" : "") + '" data-act="lemon" aria-pressed="' + e.lemon + '" aria-label="' + esc(x.label) + '">' +
       (e.lemon ? "✓" : "") + '</button></section>';
   }
@@ -749,13 +793,13 @@
     for (var i = 1; i <= n; i++) {
       cups += '<button class="cup' + (i <= e.water ? " full" : "") + '" data-act="water" data-n="' + i + '" aria-label="喝了 ' + i + ' 杯">' + cup(i <= e.water) + '</button>';
     }
-    return '<section class="card"><div class="row-head"><h2>喝水</h2><span class="accent">' + e.water + ' / ' + n + ' 杯</span></div>' +
+    return daySectionOpen("water", "card") + '<div class="row-head">' + dayHeading("water", "喝水") + '<span class="accent">' + e.water + ' / ' + n + ' 杯</span></div>' +
       '<div class="cups">' + cups + '</div><div class="hint">每杯 ' + J.common.water.ml + ' 毫升</div></section>';
   }
 
   function cMeals(j, e, isToday) {
-    return '<section class="meals" aria-labelledby="meal-heading">' +
-      '<div class="fox-heading meal-heading"><h2 id="meal-heading">餐點記錄</h2>' + fox("write") + '</div>' + j.meals.map(function (m) {
+    return daySectionOpen("meals", "meals") +
+      '<div class="fox-heading meal-heading" id="meal-heading">' + dayHeading("meals", "餐點記錄") + fox("write") + '</div>' + j.meals.map(function (m) {
       var x = S.forms.meals[m.k] || e.meals[m.k], done = !!(x && x.food), tip = FLJ.mealTip(m);
       var when = m.opt ? "可吃可不吃" : "";
       if (S.editing === m.k) {
@@ -778,10 +822,14 @@
     }).join("") + '</section>';
   }
 
-  function cTally(j, e) {
-    var rows = FLJ.dailyTotals(j, TALLY).filter(function (t) {
+  function visibleTally(j) {
+    return FLJ.dailyTotals(j, TALLY).filter(function (t) {
       return t.k !== "shake" && t.k !== "psnack";
-    }).map(function (t) {
+    });
+  }
+
+  function cTally(j, e) {
+    var rows = visibleTally(j).map(function (t) {
       var v = e.tally[t.k] || 0, top = Math.max(t.min, 1);
       var pct = Math.min(100, Math.round(v / top * 100));
       return '<div class="tally"><div class="grow"><div class="tl"><span>' + esc(t.label) + '</span><span class="hint">建議 ' + esc(t.text) + '</span></div>' +
@@ -790,7 +838,7 @@
         '<b class="num">' + v + '</b>' +
         '<button class="round on" data-act="inc" data-k="' + t.k + '" aria-label="' + esc(t.label) + '加一份">' + PLUS + '</button></div>';
     }).join("");
-    return '<section class="card"><h2>今天總共吃了幾份</h2>' + rows + '</section>';
+    return daySectionOpen("tally", "card") + dayHeading("tally", "今天總共吃了幾份") + rows + '</section>';
   }
 
   function cExercise(e) {
@@ -807,18 +855,18 @@
         '<label class="field"><span>分鐘</span><input name="min" type="number" inputmode="numeric" min="1" max="' + FLJ.LIMITS.minutes + '" value="' + esc(f.min || "") + '" required></label></div>' +
         '<div class="actions"><button type="button" class="btn ghost" data-act="exCancel">取消</button><button type="submit" class="btn">加入</button></div></form>';
     }
-    return '<section class="card"><div class="fox-heading"><h2>運動</h2>' + fox("run") + '</div>' +
+    return daySectionOpen("exercise", "card") + '<div class="fox-heading">' + dayHeading("exercise", "運動") + fox("run") + '</div>' +
       (list ? '<ul class="exlist">' + list + '</ul>' : "") + form +
       (S.exForm || e.exercise.length >= FLJ.LIMITS.exercise ? "" : '<button class="btn wide" data-act="exAdd">記錄運動</button>') + '</section>';
   }
 
   function cSupplement(e) {
-    return '<section class="card"><h2>其他健康管理營養素</h2>' +
+    return daySectionOpen("supplement", "card") + dayHeading("supplement", "其他健康管理營養素") +
       '<textarea rows="2" maxlength="' + FLJ.LIMITS.supplement + '" data-field="supplement" placeholder="自由填寫（選填）" aria-label="其他健康管理營養素">' + esc(e.supplement) + '</textarea></section>';
   }
 
   function cMood(e) {
-    return '<section class="card"><h2>身心對話</h2><div class="moods" role="group" aria-label="今天的心情">' +
+    return daySectionOpen("mood", "card") + dayHeading("mood", "身心對話") + '<div class="moods" role="group" aria-label="今天的心情">' +
       FLJ.MOODS.map(function (m) {
         var on = e.mood.pick === m;
         return '<button class="mood' + (on ? " on" : "") + '" data-act="mood" data-v="' + esc(m) + '" aria-pressed="' + on + '"><span class="emo" aria-hidden="true">' + (MOOD_EMOJI[m] || "") + '</span>' + esc(m) + '</button>';
@@ -839,6 +887,10 @@
       case "today": return loadDay(S.maxDate);
       case "week": return openWeek(Number(b.getAttribute("data-w")));
       case "openDay": return loadDay(b.getAttribute("data-d"));
+      case "daySection":
+        var section = document.getElementById("day-" + k);
+        if (section) { section.focus({ preventScroll: true }); section.scrollIntoView({ block: "start" }); }
+        return;
       case "tab": return openTab(b.getAttribute("data-tab"));
       case "mWeek": readDraft(); S.mWeek = Number(b.getAttribute("data-w")); S.mDraft = null; S.mMsg = ""; S.mErr = ""; S.mConfirm = false; render(); return;
       case "mClear": if (!S.mConfirm) { S.mConfirm = true; render(); return; } return saveMeasure(true);
