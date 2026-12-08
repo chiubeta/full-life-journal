@@ -14,8 +14,7 @@
   function go(s) { C.screen = s; render(); window.scrollTo(0, 0); }
   function fail(e) { C.error = (e && e.message) || "發生錯誤，請稍後再試"; go("error"); }
   function joinLink(id) {
-    var cfg = window.FLJ_CONFIG || {};
-    return cfg.liffId ? "https://liff.line.me/" + cfg.liffId + "?c=" + encodeURIComponent(id) : location.origin + location.pathname + "?c=" + encodeURIComponent(id);
+    return location.origin + location.pathname + "?c=" + encodeURIComponent(id) + "&openExternalBrowser=1";
   }
   function fmt(m, n) { return n == null ? "－" : Number(n).toFixed(m.dp); }
   function mOf(k) { return FLJ.MEASURES.filter(function (m) { return m.k === k; })[0]; }
@@ -86,11 +85,11 @@
     var f = C.newForm || {};
     h += '<form class="card" data-form="cohort"><h2>開新梯次</h2>' +
       '<label class="field"><span>代碼（英文、數字，例：2027spring）</span><input name="id" maxlength="40" pattern="[A-Za-z0-9_\\-]+" required value="' + esc(f.id || "") + '" autocapitalize="off"></label>' +
-      '<label class="field"><span>名稱</span><input name="name" maxlength="40" placeholder="例：2027 春季班" value="' + esc(f.name || "") + '"></label>' +
+      '<label class="field"><span>名稱</span><input name="name" maxlength="40" value="' + esc(f.name || "") + '"></label>' +
       '<label class="field"><span>第 0 週開始日</span><input name="week0" type="date" required value="' + esc(f.week0 || "") + '"></label>' +
       '<p class="err" role="alert">' + esc(C.formErr || "") + '</p><button class="btn big" type="submit">建立梯次</button></form>';
     if (C.created) h += linkCard(C.created, "已建立「" + C.created.name + "」，把加入連結貼到這一梯的 LINE 群組");
-    return h + '<p class="foot">課表、建議拍照週要調整的話，到試算表「梯次」分頁改</p></main>';
+    return h + '</main>';
   }
 
   function linkCard(c, title) {
@@ -124,7 +123,7 @@
     var h = '<header class="hero"><button class="back" data-act="home">‹ 所有梯次</button><h1>' + esc(c.name) + '</h1>' +
       '<div class="small">' + esc(cohortState(c)) + '・' + st.length + ' 位學員・第 0 週 ' + esc(FLJ.shortDate(c.week0)) + '</div>' +
       '<div class="streak"><div><b>' + today + '</b><span>今天有記（人）</span></div><div><b>' + yday + '</b><span>昨天記、今天還沒</span></div><div><b>' + measured + '</b><span>本週量身（人）</span></div></div></header><main class="wrap">';
-    h += '<section class="card"><h2>匯出 Excel</h2><p class="hint">下載 CSV 檔，用 Excel 打開。LINE 裡面打不開下載的話，請用電腦或手機瀏覽器開這一頁。</p>' +
+    h += '<section class="card"><h2>下載 CSV</h2>' +
       '<div class="actions start"><button class="btn ghost" data-act="exportPeople">學員資料表</button><button class="btn ghost" data-act="exportMeasures">量測總表</button></div></section>';
     h += '<div class="segs sorts" role="group" aria-label="排序">' + Object.keys(SORTS).map(function (k) {
       return '<button class="sortbtn' + ((C.sort || "care") === k ? " on" : "") + '" data-act="sort" data-k="' + k + '">' + SORTS[k] + '</button>';
@@ -142,7 +141,7 @@
         '<div class="chips">' + chips + '</div><div class="sline">' + body + '</div></button>';
     }).join("");
     h += linkCard(c, "加入連結");
-    return h + '<p class="foot">「比第一次」的變化：體重、腰圍下降是綠色</p></main>';
+    return h + '</main>';
   }
 
   /* ---------- 一位學員 ---------- */
@@ -197,7 +196,7 @@
       rows += '<tr' + (k === C.st.week ? ' class="sel"' : "") + '><th scope="row"><button class="link" data-act="sweek" data-w="' + k + '">' + k + '</button></th><td>' + s.rec + '/' + s.days + '</td><td>' + s.waterOk + '</td><td>' + s.vegOk + '</td><td>' +
         (s.avgSleep != null ? s.avgSleep : "－") + '</td><td>' + s.exMin + '</td><td>' + (s.mealsRate != null ? s.mealsRate + "%" : "－") + '</td></tr>';
     }
-    return '<section class="card"><h2>每週達成</h2><p class="hint">點週次看那週每天的紀錄</p><div class="tscroll"><table class="rtable"><thead><tr><th scope="col">週</th><th scope="col">記錄</th><th scope="col">💧達標</th><th scope="col">🥬達標</th><th scope="col">平均睡</th><th scope="col">運動分</th><th scope="col">餐點</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
+    return '<section class="card"><h2>每週達成</h2><div class="tscroll"><table class="rtable"><thead><tr><th scope="col">週</th><th scope="col">記錄</th><th scope="col">💧達標</th><th scope="col">🥬達標</th><th scope="col">平均睡</th><th scope="col">運動分</th><th scope="col">餐點</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
   }
 
   function cMeasures() {
@@ -217,7 +216,6 @@
   function cPhotos() {
     var ph = C.st.photos;
     if (!ph.length) return '<section class="card"><h2>身形照片</h2><p class="hint">還沒有照片</p></section>';
-    var weeks = []; ph.forEach(function (x) { if (weeks.indexOf(x.week) < 0) weeks.push(x.week); }); weeks.sort(function (a, b) { return a - b; });
     var first = weeks[0], last = weeks[weeks.length - 1];
     function get(w, k) { return ph.filter(function (x) { return x.week === w && x.pose === k; })[0]; }
     function fig(w, p) {
@@ -225,7 +223,7 @@
       if (!x) return '<figure class="nofig"><div>沒有拍</div><figcaption>第 ' + w + ' 週</figcaption></figure>';
       return '<figure><button data-act="view" data-w="' + w + '" data-p="' + p.k + '" aria-label="放大第 ' + w + ' 週' + p.label + '"><img src="' + FLJ.safePhoto("data:image/jpeg;base64," + x.thumb) + '" alt=""></button><figcaption>第 ' + w + ' 週・' + esc(FLJ.shortDate(x.date)) + '</figcaption></figure>';
     }
-    var h = '<section class="card"><h2>身形照片</h2><p class="hint">拍過：第 ' + weeks.join("、") + ' 週。' + (weeks.length > 1 ? "左邊第一次、右邊最新" : "") + '</p>';
+    var h = '<section class="card"><h2>身形照片</h2>';
     FLJ.POSES.forEach(function (p) {
       h += '<h3 class="ph3">' + p.label + '</h3><div class="pair">' + fig(first, p) + (weeks.length > 1 ? fig(last, p) : "") + '</div>';
     });

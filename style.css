@@ -28,7 +28,7 @@ h2{font-size:20px}
 .hint{font-size:14px;color:var(--soft);margin:2px 0 0}
 .accent{color:var(--green);font-weight:700}
 .status{min-height:20px;margin:0;font-size:14px;color:var(--soft);text-align:right}
-.status.fail{color:var(--red);cursor:pointer;text-decoration:underline}
+.status:empty{display:none}
 .foot{text-align:center;font-size:14px;color:var(--soft);margin:8px 0 0}
 
 .field{display:block;margin-top:10px;border:0;padding:0}
@@ -94,7 +94,6 @@ textarea{resize:vertical;margin-top:8px;line-height:1.5}
 .center{min-height:80vh;display:grid;place-items:center;padding:20px}
 .msg{text-align:center;max-width:420px}
 .msg h2{font-size:22px;margin:4px 0 8px}
-.lead{margin:0}
 .err{color:var(--red);min-height:1.5em;margin:10px 0 0}
 .spin{width:42px;height:42px;border-radius:50%;border:4px solid var(--track);border-top-color:var(--green);animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -116,7 +115,6 @@ textarea{resize:vertical;margin-top:8px;line-height:1.5}
 .tab span{font-size:20px;line-height:1.1;filter:grayscale(1);opacity:.7}
 .tab.on{color:var(--green);font-weight:700;background:var(--track)}
 .tab.on span{filter:none;opacity:1}
-.hero .sub{margin:0;font-size:16px;opacity:.92}
 .back{border:0;background:none;color:#fff;font-size:16px;padding:0;min-height:44px}
 .wks{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
 .wks::-webkit-scrollbar{display:none}
@@ -239,15 +237,45 @@ textarea{resize:vertical;margin-top:8px;line-height:1.5}
 /* 可見的同步提示與足夠的操作面積 */
 button{min-width:44px;min-height:44px}
 [hidden]{display:none!important}
-.hint,.tip,.foot,.status,small{font-size:14px}
+.hint,.tip,.foot,.status,small{font-size:16px}
 .tabs .tab,.daynav button,.weekbtn,.back,.wk,.sortbtn{font-size:16px}
 .cup{min-width:44px;min-height:48px}
-.sync-bar{position:fixed;left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom));z-index:20;background:#fff3cd;color:#663c00;border:2px solid #956100;border-radius:12px;padding:12px;font-size:18px;font-weight:700;box-shadow:0 2px 8px #0003}
+.sync-bar{position:fixed;left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom));z-index:20;display:flex;align-items:center;justify-content:space-between;gap:12px;background:#eef9f0;color:var(--green-d);border:2px solid var(--green);border-radius:12px;padding:12px;font-size:18px;font-weight:700;box-shadow:0 2px 8px #0003}
+.sync-bar button{flex:none}
 .has-pending .wrap{padding-bottom:190px}
 .photo-notice{position:fixed;left:12px;right:12px;top:70px;z-index:21;background:#fff3cd;color:#663c00;border:2px solid #956100;border-radius:12px;padding:12px;font-size:16px}
-.text-center{text-align:center}
 progress.bar{display:block;width:100%;border:0;appearance:none}
 progress.bar::-webkit-progress-bar{background:var(--track);border-radius:6px}
 progress.bar::-webkit-progress-value{background:var(--green);border-radius:6px}
 progress.bar::-moz-progress-bar{background:var(--green);border-radius:6px}
 .tl{flex-wrap:wrap;font-size:18px}
+
+/* 小狐狸只佔用標題旁的空間，操作區保留原寬度。 */
+.fox-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.meal-heading{padding:0 16px;background:#fff4d7;border-radius:16px}
+.fox{position:relative;display:block;flex:none;width:clamp(64px,20vw,86px);aspect-ratio:1;pointer-events:none;transform-origin:50% 83%;animation:var(--gesture) var(--pace,4s) ease-in-out infinite}
+.fox::before,.fox-run::after{content:"";position:absolute;inset:0;background:var(--pose) center / contain no-repeat}
+.fox-welcome{--pose:url("img/fox/welcome.webp");--gesture:fox-wave;--pace:5.5s}
+.fox-join{--pose:url("img/fox/join.webp");--gesture:fox-breathe;--pace:4.8s;transform-origin:50% 89%}
+.fox-sleep{--pose:url("img/fox/sleep.webp");--gesture:fox-breathe;--pace:4.4s}
+.fox-write{--pose:url("img/fox/write.webp");--gesture:fox-write;--pace:4s;animation-delay:-1.2s}
+.fox-run{--pose:url("img/fox/run-reach.webp");--gesture:fox-run;--pace:.56s}
+.fox-run::before{animation:fox-reach .56s steps(1,end) infinite}
+.fox-run::after{background-image:url("img/fox/run-tuck.webp");opacity:0;animation:fox-tuck .56s steps(1,end) infinite}
+.fox-calendar{--pose:url("img/fox/calendar.webp");--gesture:fox-nod;--pace:5.1s}
+.fox-measure{--pose:url("img/fox/measure.webp");--gesture:fox-measure;--pace:4.6s}
+.fox-photo{--pose:url("img/fox/photo.webp");--gesture:fox-peek;--pace:4.8s}
+.fox-saved{--pose:url("img/fox/saved.webp");--gesture:fox-cheer;--pace:.65s;animation-iteration-count:1}
+@keyframes fox-wave{0%,70%,100%{transform:none}77%,89%{transform:rotate(-5deg)}83%,95%{transform:rotate(3deg)}}
+@keyframes fox-breathe{0%,100%{transform:none}48%{transform:scale(1.02,1.05)}}
+@keyframes fox-write{0%,42%,100%{transform:none}52%,72%{transform:rotate(-4deg) translateY(1px)}62%,82%{transform:rotate(2deg)}}
+@keyframes fox-run{0%,100%{transform:translate(1px,-3px) rotate(-3deg)}52%{transform:translate(-2px,2px) rotate(1deg)}}
+@keyframes fox-reach{0%,100%{opacity:1}50%{opacity:0}}
+@keyframes fox-tuck{0%,100%{opacity:0}50%{opacity:1}}
+@keyframes fox-nod{0%,48%,92%,100%{transform:none}60%,79%{transform:rotate(4deg) translateY(2px)}71%{transform:rotate(1deg)}}
+@keyframes fox-measure{0%,48%,90%,100%{transform:none}65%,76%{transform:scale(1.035,.97) rotate(3deg)}}
+@keyframes fox-peek{0%,56%,87%,100%{transform:none}69%,78%{transform:translateY(-3px) rotate(-4deg)}}
+@keyframes fox-cheer{0%,100%{transform:none}38%{transform:translateY(-6px) rotate(-3deg)}70%{transform:translateY(1px) scale(1.03,.96)}}
+@media (prefers-reduced-motion:reduce){
+  .fox,.fox::before,.fox::after{animation:none}
+}

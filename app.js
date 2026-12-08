@@ -4,7 +4,7 @@
   var API = window.FLJ_API, J = window.FLJ_JOURNALS, app = document.getElementById("app");
   var TALLY = J.common.tally;
   var S = { screen: "loading" };
-  var saveTimer = null, queue = Promise.resolve(), dirty = false;
+  var saveTimer = null, retryTimer = null, queue = Promise.resolve(), dirty = false;
   var pending = {}, records = {}, owner = "", draining = false, storageWarn = "";
   var STORE = "flj-draft-v2|", RETAIN = 14 * 86400000;
   function recordKey(cid, kind, date) { return STORE + encodeURIComponent(owner) + "|" + encodeURIComponent(cid) + "|" + kind + "|" + date; }
@@ -142,9 +142,8 @@
     S.forms = local && local.forms ? local.forms : { meals: {} };
     S.forms.meals = S.forms.meals || {};
     if (local && local.entry) S.cache[date] = clone(S.entry);
-    S.prefilled = false;
     var prev = saved || (local && local.entry) ? null : prevSleepFor(date);
-    if (prev) { S.entry.sleep = { bed: prev.bed, wake: prev.wake }; S.prefilled = true; }
+    if (prev) S.entry.sleep = { bed: prev.bed, wake: prev.wake };
     S.editing = Object.keys(S.forms.meals)[0] || null; S.exForm = S.forms.ex || null;
     if (!S.saveFail) S.saveMsg = "";
     go("day");
@@ -166,7 +165,7 @@
   }
 
   function changed() {
-    dirty = true; S.saveMsg = "儲存中…";
+    dirty = true; S.saveMsg = "";
     S.cache[S.date] = clone(S.entry);
     persistDay(true);
     clearTimeout(saveTimer); saveTimer = setTimeout(flush, 1500);
@@ -177,9 +176,13 @@
     return drain();
   }
   function drain() {
-    if (draining || !owner) return queue;
-    draining = true;
+    if (draining || !owner || navigator.onLine === false) return queue;
     var keys = Object.keys(pending);
+    if (!keys.length) return queue;
+    clearTimeout(retryTimer);
+    draining = true;
+    S.syncError = "";
+    var retryNetwork = false;
     queue = keys.reduce(function (chain, key) {
       return chain.then(function () {
         var r = pending[key]; if (!r) return;
@@ -189,19 +192,24 @@
           if (current && current.version === version) {
             delete pending[key]; current.pending = false; delete current.entry;
             writeRecord(key, current);
-            if (result.stale && S.cohort.id === r.cid) {
+            if (result.stale && S.cohort && S.cohort.id === r.cid) {
               S.cache[r.date] = result.entry;
               if (S.date === r.date && !dirty) { S.entry = FLJ.cleanEntry(result.entry, S.journal, TALLY); render(); }
               S.saveMsg = "已載入較新的紀錄";
             } else S.saveMsg = "已儲存 " + nowHM();
           }
           setStatus();
-        }, function (e) { S.saveMsg = (e && e.message) || "尚未同步，請重新傳送"; setStatus(); });
+        }, function (e) {
+          if (e && e.code === "network") retryNetwork = true;
+          else S.syncError = (e && e.message) || "同步失敗，請重試";
+          setStatus();
+        });
       });
     }, Promise.resolve()).then(function () {
       draining = false; setStatus();
-      // 飛行中的版本若已被修改，再送目前最新版；失敗版本保留等手動／網路恢復重試。
+      // 儲存期間若又有修改，優先送最新版；暫時斷線時，等網路恢復或稍後再試。
       if (Object.keys(pending).some(function (key) { return keys.indexOf(key) < 0 || pending[key].version > started[key]; })) return drain();
+      if (retryNetwork && navigator.onLine !== false) retryTimer = setTimeout(retry, 10000);
     });
     var started = {}; keys.forEach(function (key) { started[key] = pending[key].version; });
     return queue;
@@ -210,11 +218,22 @@
   function setStatus() {
     S.saveFail = Object.keys(pending).length > 0;
     var el = document.getElementById("status");
-    if (el) { el.textContent = storageWarn || S.saveMsg || ""; el.className = "status" + (S.saveFail ? " fail" : ""); }
+    if (el) el.textContent = S.saveFail ? "" : S.saveMsg || "";
     var bar = document.getElementById("syncBar");
-    if (!bar) { bar = document.createElement("button"); bar.id = "syncBar"; bar.className = "sync-bar"; bar.addEventListener("click", retry); document.body.appendChild(bar); }
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "syncBar";
+      bar.className = "sync-bar";
+      bar.hidden = true;
+      bar.innerHTML = '<span role="status"></span><button type="button" class="btn ghost" hidden>重試</button>';
+      bar.lastChild.addEventListener("click", retry);
+      document.body.appendChild(bar);
+    }
+    var syncError = S.saveFail && S.syncError;
     bar.hidden = !S.saveFail && !storageWarn;
-    bar.textContent = storageWarn || "⚠ 還沒同步・重新傳送";
+    var text = storageWarn || syncError || "同步中，可繼續填寫";
+    if (bar.firstChild.textContent !== text) bar.firstChild.textContent = text;
+    bar.lastChild.hidden = !syncError;
     document.body.classList.toggle("has-pending", !bar.hidden);
   }
 
@@ -238,17 +257,26 @@
       '</p><button class="btn" data-act="reload">重新整理</button></div></div>';
   }
 
-  function hero(title, sub) {
-    return '<header class="hero"><div class="small">' + esc(sub || "") + '</div><h1>' + esc(title) + '</h1></header>';
+  function fox(pose) {
+    return '<span class="fox fox-' + esc(pose) + '" aria-hidden="true"></span>';
+  }
+
+  function heroTitle(title, sub, pose) {
+    var text = '<div class="small">' + esc(sub || "") + '</div><h1>' + esc(title) + '</h1>';
+    return pose ? '<div class="fox-heading"><div>' + text + '</div>' + fox(pose) + '</div>' : text;
+  }
+
+  function hero(title, sub, pose) {
+    return '<header class="hero">' + heroTitle(title, sub, pose) + '</header>';
   }
 
   function vProfile() {
     var p = S.boot.profile || {}, name = p.name || S.boot.lineName || "";
     var sex = p.sex || "";
     function sx(v, label) { return '<label class="seg"><input type="radio" name="sex" value="' + v + '"' + (sex === v ? " checked" : "") + '><span>' + label + '</span></label>'; }
-    return hero("歡迎加入", "全新生活日誌") +
+    return hero("歡迎加入", "全新生活日誌", "welcome") +
       '<main class="wrap"><form class="card form" data-form="profile">' +
-      '<p class="lead">第一次使用，先填基本資料（跟紙本量身表的表頭一樣）。之後每一梯都會沿用，不用再填。</p>' +
+      '<h2>基本資料</h2>' +
       '<label class="field"><span>姓名</span><input name="name" maxlength="30" required value="' + esc(name) + '" autocomplete="name"></label>' +
       '<label class="field"><span>生日</span><input name="birthday" type="date" value="' + esc(p.birthday || "") + '"></label>' +
       '<label class="field"><span>身高（公分）</span><input name="height" type="number" inputmode="decimal" min="50" max="250" step="0.1" value="' + esc(p.height || "") + '"></label>' +
@@ -259,8 +287,8 @@
 
   function vJoin() {
     var c = S.pendingJoin;
-    return hero("加入梯次", "全新生活日誌") +
-      '<main class="wrap"><div class="card msg"><div class="small">你收到的加入連結是</div><h2>' + esc(c.name) + '</h2>' +
+    return hero("加入梯次", "全新生活日誌", "join") +
+      '<main class="wrap"><div class="card msg"><h2>' + esc(c.name) + '</h2>' +
       '<p>第 0 週從 <b>' + esc(FLJ.shortDate(c.week0)) + '</b> 開始，共 13 週。</p>' +
       '<button class="btn big" data-act="join">加入這一梯</button></div></main>';
   }
@@ -274,7 +302,7 @@
   function vBefore() {
     var n = -FLJ.dayIndex(S.cohort.week0, S.today);
     return hero(S.cohort.name, "全新生活日誌") + '<main class="wrap"><div class="card msg"><h2>還有 ' + n + ' 天開始</h2><p>第 0 週從 <b>' +
-      esc(FLJ.shortDate(S.cohort.week0)) + '</b> 開始，到時候打開就能記錄。</p></div></main>';
+      esc(FLJ.shortDate(S.cohort.week0)) + '</b> 開始。</p></div></main>';
   }
 
   function vDay() {
@@ -323,7 +351,7 @@
       var ds = FLJ.addDays(first, d), name = "週" + wdOf(ds);
       if (ds > S.maxDate) { rows += '<div class="dayrow future"><span class="dname">' + name + '</span><span class="hint">還沒到</span></div>'; continue; }
       var e = S.cache[ds], chips;
-      if (!e) chips = '<span class="hint">沒有記錄，點這裡補記</span>';
+      if (!e) chips = '<span class="hint">補記</span>';
       else {
         var mins = e.exercise.reduce(function (s, x) { return s + (Number(x.min) || 0); }, 0);
         chips = '<span class="chip">🍽 ' + FLJ.mealsDone(e, j) + '/' + j.meals.length + '</span>' +
@@ -335,8 +363,7 @@
       rows += '<button class="dayrow' + (ds === S.today ? " today" : "") + '" data-act="openDay" data-d="' + ds + '" aria-label="打開' + name + '的日誌">' +
         '<span class="dname">' + name + '</span>' + chips + '</button>';
     }
-    return h + '<main class="wrap"><div class="days">' + rows + '</div>' +
-      '<p class="hint text-center">🍽 記了幾餐　💧 喝水杯數　🥬 蔬菜份數　🏃 運動</p></main>';
+    return h + '<main class="wrap"><div class="days">' + rows + '</div></main>';
   }
 
   /* ---------- 下方分頁：日誌／量身／照片 ---------- */
@@ -404,7 +431,7 @@
       }
       cal += '<button class="calrow" data-act="week" data-w="' + i + '" aria-label="第 ' + i + ' 週記了 ' + stats[i].rec + ' 天，打開總覽"><span class="cw">第 ' + i + ' 週</span><span class="cells">' + cells + '</span><span class="cn">' + stats[i].rec + '/' + stats[i].days + '</span></button>';
     }
-    h += '<section class="card"><div class="row-head"><h2>記錄日曆</h2><span class="hint">一格一天，綠色＝有記</span></div><div class="cal">' + cal + '</div></section>';
+    h += '<section class="card"><div class="fox-heading"><h2>記錄日曆</h2>' + fox("calendar") + '</div><div class="cal">' + cal + '</div></section>';
 
     // 每週達成
     var rows = "";
@@ -412,8 +439,8 @@
       var s = stats[k];
       rows += '<tr><th scope="row">' + k + '</th><td>' + s.rec + '/' + s.days + '</td><td>' + s.waterOk + '</td><td>' + s.vegOk + '</td><td>' + (s.avgSleep != null ? s.avgSleep : "－") + '</td><td>' + s.exMin + '</td></tr>';
     }
-    h += '<section class="card"><h2>每週達成</h2><p class="hint">喝水達標＝喝滿 ' + cups + ' 杯的天數；蔬菜達標＝吃到當週建議最少份數的天數</p>' +
-      '<div class="tscroll"><table class="rtable"><thead><tr><th scope="col">週</th><th scope="col">記錄</th><th scope="col">💧達標</th><th scope="col">🥬達標</th><th scope="col">平均睡</th><th scope="col">運動分</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
+    h += '<section class="card"><h2>每週達成</h2>' +
+      '<div class="tscroll"><table class="rtable"><thead><tr><th scope="col">週</th><th scope="col">記錄</th><th scope="col">喝水達標（日）</th><th scope="col">蔬菜達標（日）</th><th scope="col">平均睡</th><th scope="col">運動分</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
     return h + '</main>';
   }
 
@@ -460,6 +487,8 @@
     var c = cmpNow();
     FLJ.MEASURES.forEach(function (m) { var el = document.getElementById("cmp-" + m.k); if (el) el.innerHTML = cmpHtml(m, c[m.k]); });
     var st = document.getElementById("mMsg"); if (st) st.textContent = "";
+    var celebration = app.querySelector(".fox-saved");
+    if (celebration) celebration.className = "fox fox-measure";
   }
 
   function vMeasure() {
@@ -475,7 +504,8 @@
         '<input id="m-' + m.k + '" type="number" inputmode="decimal" step="' + (m.dp ? "0.1" : "1") + '" min="' + m.min + '" max="' + m.max + '" data-m="' + m.k + '" value="' + esc(S.mDraft.v[m.k]) + '">' +
         '<div class="cmp" id="cmp-' + m.k + '">' + cmpHtml(m, c[m.k]) + '</div></div>';
     }).join("");
-    var h = '<header class="hero"><div class="small">' + esc(S.cohort.name) + '・只有你和教練看得到</div><h1>量身紀錄</h1>' +
+    var pose = S.mMsg && !S.mConfirm && rec ? "saved" : "measure";
+    var h = '<header class="hero">' + heroTitle("量身紀錄", S.cohort.name + "・只有你和教練看得到", pose) +
       '<div class="wks" role="group" aria-label="選週次">' + chips + '</div></header><main class="wrap">';
     h += '<form class="card" data-form="measure" novalidate><div class="row-head"><h2>第 ' + w + ' 週</h2>' +
       '<span class="hint">' + (rec ? "已量" : "還沒量") + '</span></div>' +
@@ -501,8 +531,8 @@
         '<div class="tval"><span>' + fmtN(m, z.v[m.k]) + (m.unit ? " " + esc(m.unit) : "") + '</span>' +
         (d ? '<small>比第一次 ' + delta(m, d) + '</small>' : '<small>第 ' + a.week + ' 週</small>') + '</div></div>';
     }).join("");
-    if (!rows) return '<section class="card"><h2>變化總覽</h2><p class="hint">量了以後，這裡會看到每一項從第一次到現在的變化。</p></section>';
-    return '<section class="card"><h2>變化總覽</h2><p class="hint">橫軸是第 0～12 週</p>' + rows + '</section>';
+    if (!rows) return '<section class="card"><h2>變化總覽</h2><p>還沒有量身紀錄</p></section>';
+    return '<section class="card"><h2>第 0～12 週變化</h2>' + rows + '</section>';
   }
   function spark(m, pts) {
     var W = 96, H = 30, vals = pts.map(function (x) { return x.v[m.k]; });
@@ -554,8 +584,7 @@
     var weeks = [];
     sug.concat(had, S.extraWeeks).forEach(function (w) { if (weeks.indexOf(w) < 0) weeks.push(w); });
     weeks.sort(function (a, b) { return a - b; });
-    var h = '<header class="hero"><div class="small">' + esc(S.cohort.name) + '・只有你和教練看得到</div><h1>身形照片</h1>' +
-      '<p class="sub">建議第 ' + sug.join("、") + ' 週各拍一次正面、側面、背面。早一週、晚一週拍都可以。</p></header><main class="wrap">';
+    var h = hero("身形照片", S.cohort.name + "・只有你和教練看得到", "photo") + '<main class="wrap">';
     if (S.pMsg) h += '<p class="err" role="alert">' + esc(S.pMsg) + '</p>';
     weeks.forEach(function (w) {
       var isSug = sug.indexOf(w) >= 0;
@@ -577,7 +606,7 @@
       h += '<label class="card field other"><span>其他週次拍照</span><select id="extraWeek"><option value="">選一週…</option>' +
         rest.map(function (w) { return '<option value="' + w + '">第 ' + w + ' 週</option>'; }).join("") + '</select></label>';
     }
-    return h + '<p class="foot">照片會縮小後上傳，原檔留在你的手機裡。</p></main>';
+    return h + '</main>';
   }
 
   function slot(w, p) {
@@ -599,7 +628,7 @@
     FLJ.POSES.forEach(function (p) {
       h += '<section class="card"><h2>' + p.label + '</h2><div class="pair">' + fig(first, p) + fig(w, p) + '</div></section>';
     });
-    return h + '<p class="foot">點照片可以放大</p></main>';
+    return h + '</main>';
   }
   function fig(w, p) {
     var ph = photoOf(w, p.k);
@@ -703,11 +732,10 @@
 
   function cSleep(e) {
     var hrs = FLJ.sleepHours(e.sleep.bed, e.sleep.wake);
-    return '<section class="card"><div class="row-head"><h2>作息</h2><span class="hint">' +
-      (hrs != null ? "睡了 <b>" + hrs + "</b> 小時" : "") + '</span></div>' +
+    return '<section class="card"><div class="fox-heading"><div><h2>作息</h2>' +
+      (hrs != null ? '<div class="hint">睡了 <b>' + hrs + '</b> 小時</div>' : "") + '</div>' + fox("sleep") + '</div>' +
       '<div class="two"><label class="field"><span>昨晚睡覺</span><input type="time" data-field="sleep.bed" value="' + esc(e.sleep.bed) + '"></label>' +
-      '<label class="field"><span>今早起床</span><input type="time" data-field="sleep.wake" value="' + esc(e.sleep.wake) + '"></label></div>' +
-      (S.prefilled ? '<p class="hint">先帶入上次的時間，不一樣再改</p>' : "") + '</section>';
+      '<label class="field"><span>今早起床</span><input type="time" data-field="sleep.wake" value="' + esc(e.sleep.wake) + '"></label></div></section>';
   }
 
   function cExtra(x, e) {
@@ -722,20 +750,21 @@
       cups += '<button class="cup' + (i <= e.water ? " full" : "") + '" data-act="water" data-n="' + i + '" aria-label="喝了 ' + i + ' 杯">' + cup(i <= e.water) + '</button>';
     }
     return '<section class="card"><div class="row-head"><h2>喝水</h2><span class="accent">' + e.water + ' / ' + n + ' 杯</span></div>' +
-      '<div class="cups">' + cups + '</div><p class="hint">一杯 ' + J.common.water.ml + ' 毫升，點杯子記錄；點最後一杯可以取消</p></section>';
+      '<div class="cups">' + cups + '</div><div class="hint">每杯 ' + J.common.water.ml + ' 毫升</div></section>';
   }
 
   function cMeals(j, e, isToday) {
-    return '<div class="meals">' + j.meals.map(function (m) {
+    return '<section class="meals" aria-labelledby="meal-heading">' +
+      '<div class="fox-heading meal-heading"><h2 id="meal-heading">餐點記錄</h2>' + fox("write") + '</div>' + j.meals.map(function (m) {
       var x = S.forms.meals[m.k] || e.meals[m.k], done = !!(x && x.food), tip = FLJ.mealTip(m);
       var when = m.opt ? "可吃可不吃" : "";
       if (S.editing === m.k) {
         var t = x && x.time ? x.time : (isToday ? nowHM() : "");
         return '<form class="meal editing" data-form="meal" data-k="' + m.k + '">' +
           '<div class="row-head"><h2>' + esc(m.name) + '</h2><span class="hint">' + when + '</span></div>' +
-          '<label class="field"><span>吃了什麼</span><textarea name="food" rows="2" maxlength="' + FLJ.LIMITS.food + '" placeholder="例：生菜、雞胸肉、味噌湯" data-focus>' + esc(x ? x.food : "") + '</textarea></label>' +
+          '<label class="field"><span>吃了什麼</span><textarea name="food" rows="2" maxlength="' + FLJ.LIMITS.food + '" data-focus>' + esc(x ? x.food : "") + '</textarea></label>' +
           '<label class="field inline"><span>時間</span><input name="time" type="time" value="' + esc(t) + '"></label>' +
-          '<div class="tip">建議　' + esc(tip) + '</div><p class="hint">草稿保存在這支手機，按儲存才會加入日誌</p>' +
+          '<div class="tip">建議　' + esc(tip) + '</div>' +
           '<div class="actions">' + (done ? '<button type="button" class="btn ghost" data-act="clearMeal" data-k="' + m.k + '">清除</button>' : "") +
           '<button type="button" class="btn ghost" data-act="cancel">取消</button><button type="submit" class="btn">儲存</button></div></form>';
       }
@@ -746,24 +775,23 @@
         (done ? '<button class="link" data-act="edit" data-k="' + m.k + '" aria-label="修改' + esc(m.name) + '">修改</button>'
           : '<button class="round on" data-act="edit" data-k="' + m.k + '" aria-label="寫下' + esc(m.name) + '吃了什麼">' + PLUS + '</button>') +
         '</div>';
-    }).join("") + '</div>';
+    }).join("") + '</section>';
   }
 
   function cTally(j, e) {
     var rows = FLJ.dailyTotals(j, TALLY).map(function (t) {
       var v = e.tally[t.k] || 0, top = Math.max(t.min, 1);
       var pct = Math.min(100, Math.round(v / top * 100));
-      return '<div class="tally"><div class="grow"><div class="tl"><span>' + esc(t.label) + '</span><span class="hint">建議 ' + esc(t.text) + '</span></div><p class="hint">' + esc(t.example || '') + '</p>' +
+      return '<div class="tally"><div class="grow"><div class="tl"><span>' + esc(t.label) + '</span><span class="hint">建議 ' + esc(t.text) + '</span></div>' +
         '<progress class="bar" max="100" value="' + pct + '" aria-label="' + esc(t.label) + '達成比例"></progress></div>' +
         '<button class="round" data-act="dec" data-k="' + t.k + '" aria-label="' + esc(t.label) + '減一份"' + (v ? "" : " disabled") + '>' + MINUS + '</button>' +
         '<b class="num">' + v + '</b>' +
         '<button class="round on" data-act="inc" data-k="' + t.k + '" aria-label="' + esc(t.label) + '加一份">' + PLUS + '</button></div>';
     }).join("");
-    return '<section class="card"><h2>今天總共吃了幾份</h2><p class="hint">一天結束前，整天加起來填一次就好。一份蔬菜＝煮熟半碗；其他份量請依教練指導</p>' + rows + '</section>';
+    return '<section class="card"><h2>今天總共吃了幾份</h2>' + rows + '</section>';
   }
 
   function cExercise(e) {
-    var ex = J.common.exercise;
     var list = e.exercise.map(function (x, i) {
       return '<li><span class="tag">' + esc(FLJ.EX_TYPES[x.type]) + '</span><span class="grow">' + esc(x.item || "（沒寫項目）") +
         (x.min ? "・" + x.min + " 分鐘" : "") + (x.time ? '　<span class="hint">' + esc(x.time) + "</span>" : "") +
@@ -772,16 +800,16 @@
     var form = "";
     if (S.exForm) {
       var f = S.exForm;
-      form = '<form class="exform" data-form="ex"><p class="hint">草稿保存在這支手機，按加入才會記入日誌</p><div class="segs">' +
+      form = '<form class="exform" data-form="ex"><div class="segs">' +
         Object.keys(FLJ.EX_TYPES).map(function (k) {
           return '<label class="seg"><input type="radio" name="type" value="' + k + '"' + (f.type === k ? " checked" : "") + '><span>' + FLJ.EX_TYPES[k] + '</span></label>';
         }).join("") + '</div>' +
-        '<label class="field"><span>項目</span><input name="item" maxlength="' + FLJ.LIMITS.item + '" placeholder="例：快走、深蹲" value="' + esc(f.item || "") + '" data-focus></label>' +
+        '<label class="field"><span>項目</span><input name="item" maxlength="' + FLJ.LIMITS.item + '" value="' + esc(f.item || "") + '" data-focus></label>' +
         '<div class="two"><label class="field"><span>分鐘</span><input name="min" type="number" inputmode="numeric" min="0" max="600" value="' + esc(f.min || "") + '"></label>' +
         '<label class="field"><span>時間</span><input name="time" type="time" value="' + esc(f.time || (S.date === S.today ? nowHM() : "")) + '"></label></div>' +
         '<div class="actions"><button type="button" class="btn ghost" data-act="exCancel">取消</button><button type="submit" class="btn">加入</button></div></form>';
     }
-    return '<section class="card"><h2>運動</h2><p class="hint">' + esc(ex.after) + '</p>' +
+    return '<section class="card"><div class="fox-heading"><h2>運動</h2>' + fox("run") + '</div>' +
       (list ? '<ul class="exlist">' + list + '</ul>' : "") + form +
       (S.exForm || e.exercise.length >= FLJ.LIMITS.exercise ? "" : '<button class="btn wide" data-act="exAdd">記錄運動</button>') + '</section>';
   }
@@ -792,7 +820,7 @@
   }
 
   function cMood(e) {
-    return '<section class="card"><h2>身心對話</h2><p class="hint">今天我覺得…</p><div class="moods">' +
+    return '<section class="card"><h2>身心對話</h2><div class="moods" role="group" aria-label="今天的心情">' +
       FLJ.MOODS.map(function (m) {
         var on = e.mood.pick === m;
         return '<button class="mood' + (on ? " on" : "") + '" data-act="mood" data-v="' + esc(m) + '" aria-pressed="' + on + '"><span class="emo" aria-hidden="true">' + (MOOD_EMOJI[m] || "") + '</span>' + esc(m) + '</button>';
@@ -834,12 +862,7 @@
       case "delEx": e.exercise.splice(Number(b.getAttribute("data-i")), 1); break;
       default: return;
     }
-    S.prefilled = false;
     render(); changed();
-  });
-
-  app.addEventListener("click", function (ev) {
-    if (ev.target.id === "status" && S.saveFail) retry();
   });
 
   // 文字欄位：打字時只更新資料不重畫（才不會打斷輸入），停下來就自動存
@@ -864,7 +887,7 @@
     var f = ev.target.getAttribute("data-field");
     if (!f) return;
     var e = S.entry, v = ev.target.value;
-    if (f === "sleep.bed" || f === "sleep.wake") { e.sleep[f.slice(6)] = v; S.prefilled = false; }
+    if (f === "sleep.bed" || f === "sleep.wake") e.sleep[f.slice(6)] = v;
     else if (f === "supplement") e.supplement = v;
     else if (f === "mood.note") e.mood.note = v;
     changed();
