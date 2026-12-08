@@ -72,6 +72,9 @@ textarea{resize:vertical;margin-top:8px;line-height:1.5}
 .meal:not(.done):not(.editing) h2,.meal:not(.done):not(.editing) .tip,.meal:not(.done):not(.editing) .hint{opacity:1}
 .meal.done{background:#fff;border:2px solid var(--green)}
 .meal.editing{display:block;background:#fff;border:2px solid var(--green)}
+.field.inline.meal-food{align-items:flex-start}
+.meal-food>span{padding-top:9px;flex:none}
+.meal-food>textarea{flex:1}
 .meal .food{margin-top:2px}
 .tip{font-size:14px;color:var(--green);margin-top:4px}
 
@@ -257,7 +260,13 @@ progress.bar::-moz-progress-bar{background:var(--green);border-radius:6px}
 .fox::before,.fox-run::after{content:"";position:absolute;inset:0;background:var(--pose) center / contain no-repeat}
 .fox-welcome{--pose:url("img/fox/welcome.webp");--gesture:fox-wave;--pace:5.5s}
 .fox-join{--pose:url("img/fox/join.webp");--gesture:fox-breathe;--pace:4.8s;transform-origin:50% 89%}
-.fox-sleep{--pose:url("img/fox/sleep.webp");--gesture:fox-breathe;--pace:4.4s}
+.fox-sleep{--pose:url("img/fox/sleep.webp")}
+.fox-sleep::before{clip-path:polygon(0 30%,58% 30%,63% 34%,100% 34%,100% 100%,0 100%);transform-origin:50% 89%;animation:fox-breathe 4.4s ease-in-out infinite}
+.fox-dream{position:absolute;inset:0;color:#874615;font:bold 15px/1 system-ui,sans-serif}
+.fox-dream i{position:absolute;font-style:normal;opacity:0;animation:fox-dream 3.6s ease-in-out infinite}
+.fox-dream i:nth-child(1){left:60%;top:28%;font-size:.72em}
+.fox-dream i:nth-child(2){left:69%;top:19%;font-size:.86em;animation-delay:.45s}
+.fox-dream i:nth-child(3){left:79%;top:10%;animation-delay:.9s}
 .fox-write{--pose:url("img/fox/write.webp");--gesture:fox-write;--pace:4s;animation-delay:-1.2s}
 .fox-run{--pose:url("img/fox/run-reach.webp");--gesture:fox-run;--pace:.56s}
 .fox-run::before{animation:fox-reach .56s steps(1,end) infinite}
@@ -268,6 +277,7 @@ progress.bar::-moz-progress-bar{background:var(--green);border-radius:6px}
 .fox-saved{--pose:url("img/fox/saved.webp");--gesture:fox-cheer;--pace:.65s;animation-iteration-count:1}
 @keyframes fox-wave{0%,70%,100%{transform:none}77%,89%{transform:rotate(-5deg)}83%,95%{transform:rotate(3deg)}}
 @keyframes fox-breathe{0%,100%{transform:none}48%{transform:scale(1.02,1.05)}}
+@keyframes fox-dream{0%,62%,100%{opacity:0;transform:translateY(3px)}18%,46%{opacity:1;transform:translateY(0)}}
 @keyframes fox-write{0%,42%,100%{transform:none}52%,72%{transform:rotate(-4deg) translateY(1px)}62%,82%{transform:rotate(2deg)}}
 @keyframes fox-run{0%,100%{transform:translate(1px,-3px) rotate(-3deg)}52%{transform:translate(-2px,2px) rotate(1deg)}}
 @keyframes fox-reach{0%,100%{opacity:1}50%{opacity:0}}
@@ -277,5 +287,6 @@ progress.bar::-moz-progress-bar{background:var(--green);border-radius:6px}
 @keyframes fox-peek{0%,56%,87%,100%{transform:none}69%,78%{transform:translateY(-3px) rotate(-4deg)}}
 @keyframes fox-cheer{0%,100%{transform:none}38%{transform:translateY(-6px) rotate(-3deg)}70%{transform:translateY(1px) scale(1.03,.96)}}
 @media (prefers-reduced-motion:reduce){
-  .fox,.fox::before,.fox::after{animation:none}
+  .fox,.fox::before,.fox::after,.fox-dream i{animation:none}
+  .fox-dream i{opacity:1}
 }

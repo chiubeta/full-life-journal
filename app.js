@@ -238,7 +238,7 @@
   }
 
   /* ---------- 畫面 ---------- */
-  function render() {
+  function render(focusSelector) {
     var v = { loading: vLoading, error: vError, profile: vProfile, join: vJoin, nocohort: vNoCohort, badlink: vBadLink, before: vBefore, day: vDay, week: vWeek, review: vReview, measure: vMeasure, photos: vPhotos, compare: vCompare }[S.screen];
     var tab = TAB_OF[S.screen], html = v();
     if (tab) html += tabs(tab);
@@ -247,7 +247,7 @@
     app.innerHTML = html;
     if (S.screen === "compare" || S.viewer) loadVisibleFull();
     setStatus();
-    var f = app.querySelector("[data-focus]"); if (f) f.focus();
+    var f = focusSelector && app.querySelector(focusSelector); if (f) f.focus();
   }
 
   function vLoading() { return '<div class="center"><div class="spin" aria-label="載入中"></div></div>'; }
@@ -258,7 +258,8 @@
   }
 
   function fox(pose) {
-    return '<span class="fox fox-' + esc(pose) + '" aria-hidden="true"></span>';
+    return '<span class="fox fox-' + esc(pose) + '" aria-hidden="true">' +
+      (pose === "sleep" ? '<span class="fox-dream"><i>z</i><i>z</i><i>z</i></span>' : "") + '</span>';
   }
 
   function heroTitle(title, sub, pose) {
@@ -509,8 +510,7 @@
       '<div class="wks" role="group" aria-label="選週次">' + chips + '</div></header><main class="wrap">';
     h += '<form class="card" data-form="measure" novalidate><div class="row-head"><h2>第 ' + w + ' 週</h2>' +
       '<span class="hint">' + (rec ? "已量" : "還沒量") + '</span></div>' +
-      '<label class="field inline"><span>量測日期</span><input name="date" type="date" min="' + esc(S.cohort.week0) + '" max="' + esc(S.today) + '" value="' + esc(S.mDraft.date) + '"></label>' +
-      '<div class="mrows">' + rows + '</div>' +
+      '<div class="mrows"><div class="mrow"><label class="mlab" for="m-date">量測日期</label><input id="m-date" name="date" type="date" min="' + esc(S.cohort.week0) + '" max="' + esc(S.today) + '" value="' + esc(S.mDraft.date) + '"></div>' + rows + '</div>' +
       '<p class="err" id="mErr" role="alert">' + esc(S.mErr || "") + '</p>' +
       '<div class="actions">' + (rec ? '<button type="button" class="btn ghost" data-act="mClear">' + (S.mConfirm ? "確定清除這週？" : "清除這週") + '</button>' : "") +
       '<button type="submit" class="btn"' + (S.mBusy ? " disabled" : "") + '>' + (S.mBusy ? "儲存中…" : "儲存") + '</button></div>' +
@@ -643,7 +643,7 @@
     if (!ph) { S.viewer = null; return ""; }
     var key = fullKey(v.w, v.pose);
     return '<div class="viewer" role="dialog" aria-modal="true" aria-label="第 ' + v.w + ' 週' + p.label + '">' +
-      '<div class="vbar"><b>第 ' + v.w + ' 週・' + p.label + '　<small>' + esc(FLJ.shortDate(ph.date)) + '</small></b><button class="link light" data-act="closeViewer" data-focus>關閉</button></div>' +
+      '<div class="vbar"><b>第 ' + v.w + ' 週・' + p.label + '　<small>' + esc(FLJ.shortDate(ph.date)) + '</small></b><button class="link light" data-act="closeViewer">關閉</button></div>' +
       '<div class="vimg"><img data-full="' + key + '" src="' + FLJ.safePhoto(S.full[key] || thumbSrc(ph)) + '" alt="第 ' + v.w + ' 週' + p.label + '照片"></div>' +
       '<div class="vbar"><label class="btn ghost">重拍<input type="file" accept="image/*" data-up="' + key + '" class="vh"></label>' +
       '<button class="btn danger" data-act="delPhoto">' + (v.confirm ? "確定刪除？" : "刪除") + '</button></div></div>';
@@ -762,7 +762,7 @@
         var t = x && x.time ? x.time : (isToday ? nowHM() : "");
         return '<form class="meal editing" data-form="meal" data-k="' + m.k + '">' +
           '<div class="row-head"><h2>' + esc(m.name) + '</h2><span class="hint">' + when + '</span></div>' +
-          '<label class="field"><span>吃了什麼</span><textarea name="food" rows="2" maxlength="' + FLJ.LIMITS.food + '" data-focus>' + esc(x ? x.food : "") + '</textarea></label>' +
+          '<label class="field inline meal-food"><span>吃了什麼</span><textarea name="food" rows="2" maxlength="' + FLJ.LIMITS.food + '">' + esc(x ? x.food : "") + '</textarea></label>' +
           '<label class="field inline"><span>時間</span><input name="time" type="time" value="' + esc(t) + '"></label>' +
           '<div class="tip">建議　' + esc(tip) + '</div>' +
           '<div class="actions">' + (done ? '<button type="button" class="btn ghost" data-act="clearMeal" data-k="' + m.k + '">清除</button>' : "") +
@@ -779,7 +779,9 @@
   }
 
   function cTally(j, e) {
-    var rows = FLJ.dailyTotals(j, TALLY).map(function (t) {
+    var rows = FLJ.dailyTotals(j, TALLY).filter(function (t) {
+      return t.k !== "shake" && t.k !== "psnack";
+    }).map(function (t) {
       var v = e.tally[t.k] || 0, top = Math.max(t.min, 1);
       var pct = Math.min(100, Math.round(v / top * 100));
       return '<div class="tally"><div class="grow"><div class="tl"><span>' + esc(t.label) + '</span><span class="hint">建議 ' + esc(t.text) + '</span></div>' +
@@ -793,20 +795,16 @@
 
   function cExercise(e) {
     var list = e.exercise.map(function (x, i) {
-      return '<li><span class="tag">' + esc(FLJ.EX_TYPES[x.type]) + '</span><span class="grow">' + esc(x.item || "（沒寫項目）") +
-        (x.min ? "・" + x.min + " 分鐘" : "") + (x.time ? '　<span class="hint">' + esc(x.time) + "</span>" : "") +
+      return '<li><span class="grow">' + esc(x.item || FLJ.EX_TYPES[x.type] || "（沒寫項目）") +
+        (x.min ? "・" + x.min + " 分鐘" : "") +
         '</span><button class="link" data-act="delEx" data-i="' + i + '" aria-label="刪除這筆運動">刪除</button></li>';
     }).join("");
     var form = "";
     if (S.exForm) {
       var f = S.exForm;
-      form = '<form class="exform" data-form="ex"><div class="segs">' +
-        Object.keys(FLJ.EX_TYPES).map(function (k) {
-          return '<label class="seg"><input type="radio" name="type" value="' + k + '"' + (f.type === k ? " checked" : "") + '><span>' + FLJ.EX_TYPES[k] + '</span></label>';
-        }).join("") + '</div>' +
-        '<label class="field"><span>項目</span><input name="item" maxlength="' + FLJ.LIMITS.item + '" value="' + esc(f.item || "") + '" data-focus></label>' +
-        '<div class="two"><label class="field"><span>分鐘</span><input name="min" type="number" inputmode="numeric" min="0" max="600" value="' + esc(f.min || "") + '"></label>' +
-        '<label class="field"><span>時間</span><input name="time" type="time" value="' + esc(f.time || (S.date === S.today ? nowHM() : "")) + '"></label></div>' +
+      form = '<form class="exform" data-form="ex"><div class="two">' +
+        '<label class="field"><span>項目</span><input name="item" maxlength="' + FLJ.LIMITS.item + '" value="' + esc(f.item || "") + '" required></label>' +
+        '<label class="field"><span>分鐘</span><input name="min" type="number" inputmode="numeric" min="1" max="' + FLJ.LIMITS.minutes + '" value="' + esc(f.min || "") + '" required></label></div>' +
         '<div class="actions"><button type="button" class="btn ghost" data-act="exCancel">取消</button><button type="submit" class="btn">加入</button></div></form>';
     }
     return '<section class="card"><div class="fox-heading"><h2>運動</h2>' + fox("run") + '</div>' +
@@ -844,20 +842,20 @@
       case "tab": return openTab(b.getAttribute("data-tab"));
       case "mWeek": readDraft(); S.mWeek = Number(b.getAttribute("data-w")); S.mDraft = null; S.mMsg = ""; S.mErr = ""; S.mConfirm = false; render(); return;
       case "mClear": if (!S.mConfirm) { S.mConfirm = true; render(); return; } return saveMeasure(true);
-      case "viewPhoto": S.viewer = { w: Number(b.getAttribute("data-w")), pose: b.getAttribute("data-p"), confirm: false }; render(); return;
+      case "viewPhoto": S.viewer = { w: Number(b.getAttribute("data-w")), pose: b.getAttribute("data-p"), confirm: false }; render("[data-act=closeViewer]"); return;
       case "closeViewer": S.viewer = null; render(); return;
       case "delPhoto": if (!S.viewer.confirm) { S.viewer.confirm = true; render(); return; } return deletePhoto();
       case "compare": S.cmpWeek = Number(b.getAttribute("data-w")); go("compare"); window.scrollTo(0, 0); return;
       case "backPhotos": go("photos"); return;
       case "lemon": e.lemon = !e.lemon; break;
       case "water": var n = Number(b.getAttribute("data-n")); e.water = e.water === n ? n - 1 : n; break;
-      case "edit": S.editing = k; S.exForm = null; render(); return;
+      case "edit": S.editing = k; S.exForm = null; render("[data-form=meal] [name=food]"); return;
       case "cancel": S.editing = null; render(); return;
       case "clearMeal": delete S.forms.meals[k]; delete e.meals[k]; S.editing = null; break;
       case "inc": e.tally[k] = Math.min(FLJ.LIMITS.tally, (e.tally[k] || 0) + 1); break;
       case "dec": e.tally[k] = Math.max(0, (e.tally[k] || 0) - 1); if (!e.tally[k]) delete e.tally[k]; break;
       case "mood": var v = b.getAttribute("data-v"); e.mood.pick = e.mood.pick === v ? "" : v; break;
-      case "exAdd": S.exForm = S.forms.ex || { type: "cardio" }; S.editing = null; render(); return;
+      case "exAdd": S.exForm = S.forms.ex || {}; S.editing = null; render("[data-form=ex] [name=item]"); return;
       case "exCancel": S.exForm = null; render(); return;
       case "delEx": e.exercise.splice(Number(b.getAttribute("data-i")), 1); break;
       default: return;
@@ -875,7 +873,8 @@
       draft = { food: String(fd.get("food") || ""), time: String(fd.get("time") || "") };
       S.forms.meals[f.getAttribute("data-k")] = draft;
     } else {
-      ["type", "item", "min", "time"].forEach(function (k) { draft[k] = String(fd.get(k) || ""); });
+      f.querySelector("[name=item]").setCustomValidity("");
+      draft = { item: String(fd.get("item") || ""), min: String(fd.get("min") || "") };
       S.forms.ex = draft; S.exForm = draft;
     }
     persistDay(false);
@@ -914,7 +913,14 @@
     }
     if (kind === "ex") {
       var item = String(fd.get("item") || "").trim(), min = Number(fd.get("min") || 0);
-      if (item || min) S.entry.exercise.push({ type: String(fd.get("type") || "cardio"), item: item, min: min, time: String(fd.get("time") || "") });
+      if (!item) {
+        var exerciseItem = form.querySelector("[name=item]");
+        exerciseItem.setCustomValidity("請填寫運動項目");
+        exerciseItem.reportValidity();
+        return;
+      }
+      // 後端仍以運動類型辨識有效資料，畫面只請學員填兩個欄位。
+      S.entry.exercise.push({ type: "cardio", item: item, min: min });
       delete S.forms.ex; S.exForm = null;
     }
     S.entry = FLJ.cleanEntry(S.entry, S.journal, TALLY);
