@@ -2,6 +2,7 @@
 (function () {
   "use strict";
   var API, J = window.FLJ_JOURNALS, app = document.getElementById("app");
+  var loadingMarkup = app.innerHTML;
   var C = { screen: "loading" };
   var MOOD_EMOJI = { "很有精神": "😄", "還不錯": "🙂", "普通": "😐", "有點累": "😪", "很疲憊": "😫" };
   var CUPS = J.common.water.cups;
@@ -63,7 +64,7 @@
     app.innerHTML = v() + (C.viewer ? vViewer() : "");
     if (C.viewer) loadFull();
   }
-  function vLoading() { return '<div class="center"><div class="spin" aria-label="載入中"></div></div>'; }
+  function vLoading() { return loadingMarkup; }
   function vError() {
     return '<header class="hero"><div class="small">全新生活日誌</div><h1>教練後台</h1></header><main class="wrap"><div class="card msg"><h2>打不開</h2><p class="pre">' + esc(C.error) +
       '</p><button class="btn" data-act="reload">重新整理</button></div></main>';
@@ -71,8 +72,9 @@
 
   function cohortState(c) {
     var w = FLJ.cohortWeekNow(c, C.today);
+    if (w < 0 && FLJ.bodyWeekNow(c, C.today) >= 0) return "量身與拍照已開放";
     if (w < 0) return "還有 " + -FLJ.dayIndex(c.week0, C.today) + " 天開始";
-    if (FLJ.dayIndex(c.week0, C.today) > (FLJ.LAST_WEEK + 1) * 7 - 1) return "已結業";
+    if (C.today > FLJ.courseEnd(c)) return "已結業";
     return "第 " + w + " 週";
   }
 
@@ -86,7 +88,9 @@
     h += '<form class="card" data-form="cohort"><h2>開新梯次</h2>' +
       '<label class="field"><span>代碼（英文、數字，例：2027spring）</span><input name="id" maxlength="40" pattern="[A-Za-z0-9_\\-]+" required value="' + esc(f.id || "") + '" autocapitalize="off"></label>' +
       '<label class="field"><span>名稱</span><input name="name" maxlength="40" value="' + esc(f.name || "") + '"></label>' +
-      '<label class="field"><span>第 0 週開始日</span><input name="week0" type="date" required value="' + esc(f.week0 || "") + '"></label>' +
+      '<label class="field"><span>第 0 週日誌開始日</span><input name="week0" type="date" required value="' + esc(f.week0 || "") + '"></label>' +
+      '<label class="field"><span>量身與拍照開放日（選填）</span><input name="bodyStart" type="date" value="' + esc(f.bodyStart || "") + '"></label>' +
+      '<label class="field"><span>日誌最後一天（選填）</span><input name="endDate" type="date" value="' + esc(f.endDate || "") + '"></label>' +
       '<p class="err" role="alert">' + esc(C.formErr || "") + '</p><button class="btn big" type="submit">建立梯次</button></form>';
     if (C.created) h += linkCard(C.created, "已建立「" + C.created.name + "」，把加入連結貼到這一梯的 LINE 群組");
     return h + '</main>';
@@ -120,8 +124,11 @@
     var today = st.filter(function (s) { return s.todayDone; }).length;
     var yday = st.filter(function (s) { return daysAgo(s.lastDate) === 1; }).length;
     var measured = st.filter(function (s) { return w >= 0 && s.measuredWeeks.indexOf(w) >= 0; }).length;
+    var bodyStart = FLJ.bodyStart(c), end = FLJ.courseEnd(c);
+    var dates = (bodyStart < c.week0 ? "量身與拍照 " + FLJ.shortDate(bodyStart) + " 開放・" : "") + "日誌至 " + FLJ.shortDate(end);
     var h = '<header class="hero"><button class="back" data-act="home">‹ 所有梯次</button><h1>' + esc(c.name) + '</h1>' +
       '<div class="small">' + esc(cohortState(c)) + '・' + st.length + ' 位學員・第 0 週 ' + esc(FLJ.shortDate(c.week0)) + '</div>' +
+      '<div class="small">' + esc(dates) + '</div>' +
       '<div class="streak"><div><b>' + today + '</b><span>今天有記（人）</span></div><div><b>' + yday + '</b><span>昨天記、今天還沒</span></div><div><b>' + measured + '</b><span>本週量身（人）</span></div></div></header><main class="wrap">';
     h += '<section class="card"><h2>下載 CSV</h2>' +
       '<div class="actions start"><button class="btn ghost" data-act="exportPeople">學員資料表</button><button class="btn ghost" data-act="exportMeasures">量測總表</button></div></section>';
@@ -147,7 +154,7 @@
   /* ---------- 一位學員 ---------- */
   function statsOf(w) {
     var c = C.ov.cohort, first = FLJ.addDays(c.week0, w * 7), days = [];
-    for (var d = 0; d < 7; d++) { var ds = FLJ.addDays(first, d); if (ds <= C.today) days.push({ date: ds, entry: C.st.entries[ds] || null }); }
+    for (var d = 0; d < 7; d++) { var ds = FLJ.addDays(first, d); if (FLJ.journalDateAllowed(c, ds, C.today)) days.push({ date: ds, entry: C.st.entries[ds] || null }); }
     return FLJ.weekStats(days, FLJ.journalFor(J.journals, w, c.schedule), J.common.tally, CUPS);
   }
 
@@ -169,7 +176,7 @@
     var rows = "";
     for (var d = 0; d < 7; d++) {
       var ds = FLJ.addDays(first, d), e = C.st.entries[ds];
-      if (ds > C.today) continue; // 還沒到的日子不列
+      if (!FLJ.journalDateAllowed(c, ds, C.today)) continue;
       if (!FLJ.isRecorded(e)) { rows += '<div class="dayrow empty"><span class="dname">' + esc(FLJ.shortDate(ds)) + '</span><span class="hint">沒有記錄</span></div>'; continue; }
       var mins = e.exercise.reduce(function (a, x) { return a + (Number(x.min) || 0); }, 0), hrs = FLJ.sleepHours(e.sleep.bed, e.sleep.wake);
       var meals = j.meals.filter(function (m) { return e.meals[m.k] && e.meals[m.k].food; }).map(function (m) {
@@ -326,7 +333,7 @@
     if (!window.FLJ_COACH.on) return;
     ev.preventDefault();
     var fd = new FormData(ev.target), btn = ev.target.querySelector("[type=submit]");
-    var f = { id: String(fd.get("id") || "").trim(), name: String(fd.get("name") || "").trim(), week0: String(fd.get("week0") || "") };
+    var f = { id: String(fd.get("id") || "").trim(), name: String(fd.get("name") || "").trim(), week0: String(fd.get("week0") || ""), bodyStart: String(fd.get("bodyStart") || ""), endDate: String(fd.get("endDate") || "") };
     C.newForm = f; btn.disabled = true;
     API.call("createCohort", f).then(function (c) {
       C.newForm = null; C.formErr = ""; C.created = c; C.cohorts = [c].concat(C.cohorts); render();

@@ -284,6 +284,17 @@ progress.bar::-moz-progress-bar{background:var(--green);border-radius:6px}
 .fox-measure{--pose:url("img/fox/measure.webp");--gesture:fox-measure;--pace:4.6s}
 .fox-photo{--pose:url("img/fox/photo.webp");--gesture:fox-peek;--pace:4.8s}
 .fox-saved{--pose:url("img/fox/saved.webp");--gesture:fox-cheer;--pace:.65s;animation-iteration-count:1}
+.app-loading{display:grid;justify-items:center;gap:10px;color:var(--green-d);font-weight:700}
+.loading-hop{display:block;animation:loading-hop 2.4s linear infinite}
+.loading-hop .fox{width:84px}
+@keyframes loading-hop{
+  0%,100%{transform:translateX(-30px)}
+  24%{transform:translate(0,-12px)}
+  48%{transform:translateX(30px)}
+  50%{transform:translateX(30px) scaleX(-1)}
+  74%{transform:translate(0,-12px) scaleX(-1)}
+  98%{transform:translateX(-30px) scaleX(-1)}
+}
 @keyframes fox-wave{0%,70%,100%{transform:none}77%,89%{transform:rotate(-5deg)}83%,95%{transform:rotate(3deg)}}
 @keyframes fox-breathe{0%,100%{transform:none}48%{transform:scale(1.02,1.05)}}
 @keyframes fox-dream{0%,62%,100%{opacity:0;transform:translateY(3px)}18%,46%{opacity:1;transform:translateY(0)}}
@@ -296,6 +307,6 @@ progress.bar::-moz-progress-bar{background:var(--green);border-radius:6px}
 @keyframes fox-peek{0%,56%,87%,100%{transform:none}69%,78%{transform:translateY(-3px) rotate(-4deg)}}
 @keyframes fox-cheer{0%,100%{transform:none}38%{transform:translateY(-6px) rotate(-3deg)}70%{transform:translateY(1px) scale(1.03,.96)}}
 @media (prefers-reduced-motion:reduce){
-  .fox,.fox::before,.fox::after,.fox-dream i{animation:none}
+  .fox,.fox::before,.fox::after,.fox-dream i,.loading-hop{animation:none}
   .fox-dream i{opacity:1}
 }

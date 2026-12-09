@@ -146,6 +146,34 @@
     return i >= 0 && i <= (LAST_WEEK + 1) * 7 - 1 && dayNum(date) <= dayNum(today);
   }
 
+  function courseEnd(cohort) {
+    var last = addDays(cohort.week0, (LAST_WEEK + 1) * 7 - 1);
+    var end = cohort.schedule && cohort.schedule.endDate;
+    return isDateStr(end) && end >= cohort.week0 && end <= last ? end : last;
+  }
+
+  function courseLastWeek(cohort) {
+    return weekOf(dayIndex(cohort.week0, courseEnd(cohort)));
+  }
+
+  function journalDateAllowed(cohort, date, today) {
+    return dateAllowed(cohort.week0, date, today) && date <= courseEnd(cohort);
+  }
+
+  function bodyStart(cohort) {
+    var start = cohort.schedule && cohort.schedule.bodyStart;
+    return isDateStr(start) && start < cohort.week0 ? start : cohort.week0;
+  }
+
+  function bodyWeekNow(cohort, today) {
+    return today < bodyStart(cohort) ? -1 : Math.max(0, cohortWeekNow(cohort, today));
+  }
+
+  function bodyDateAllowed(cohort, week, date, today) {
+    return journalDateAllowed(cohort, date, today) ||
+      (week === 0 && isDateStr(date) && date >= bodyStart(cohort) && date < cohort.week0 && date <= today);
+  }
+
   /* ---------- 量身 ----------
    * good：數字往哪個方向是好的（-1 越小越好、1 越大越好、0 不判斷），只用來上顏色 */
   var MEASURES = [
@@ -284,18 +312,18 @@
   /* ---------- 教練總覽：一位學員的重點（前後端共用，示範模式也用同一套算法） ----------
    * o：{ cohort, today, entries: { 日期: 紀錄 }, measures: [{ week, date, v }], photoCount, journals, tallyCats, cups } */
   function cohortWeekNow(cohort, today) {
-    var last = addDays(cohort.week0, (LAST_WEEK + 1) * 7 - 1), t = today < last ? today : last;
+    var last = courseEnd(cohort), t = today < last ? today : last;
     var i = dayIndex(cohort.week0, t);
     return i < 0 ? -1 : weekOf(i);
   }
   function statsForWeek(o, w) {
     var first = addDays(o.cohort.week0, w * 7), days = [];
-    for (var d = 0; d < 7; d++) { var ds = addDays(first, d); if (ds <= o.today) days.push({ date: ds, entry: o.entries[ds] || null }); }
+    for (var d = 0; d < 7; d++) { var ds = addDays(first, d); if (journalDateAllowed(o.cohort, ds, o.today)) days.push({ date: ds, entry: o.entries[ds] || null }); }
     return weekStats(days, journalFor(o.journals, w, o.cohort.schedule), o.tallyCats, o.cups);
   }
   function studentSummary(o) {
     var cw = cohortWeekNow(o.cohort, o.today), rec = [];
-    Object.keys(o.entries).forEach(function (d) { if (dateAllowed(o.cohort.week0, d, o.today) && isRecorded(o.entries[d])) rec.push(d); });
+    Object.keys(o.entries).forEach(function (d) { if (journalDateAllowed(o.cohort, d, o.today) && isRecorded(o.entries[d])) rec.push(d); });
     rec.sort();
     var st = streaks(rec, o.today);
     function pick(s) { return s && { rec: s.rec, days: s.days, waterOk: s.waterOk, vegOk: s.vegOk, avgWater: s.avgWater, avgVeg: s.avgVeg, avgSleep: s.avgSleep, exMin: s.exMin, mealsRate: s.mealsRate }; }
@@ -317,11 +345,11 @@
 
   /* ---------- 身形照片 ---------- */
   var POSES = [{ k: "front", label: "正面" }, { k: "side", label: "側面" }, { k: "back", label: "背面" }];
-  var PHOTO_WEEKS = [0, 4, 8, 12];
   /** 建議拍照的週次：梯次課表可以加 "photos":[0,4,8,12] 覆寫；只是提醒，哪一週都可以拍 */
-  function photoWeeks(schedule) {
-    var w = schedule && Array.isArray(schedule.photos) ? schedule.photos.filter(function (x) { return x === Math.floor(x) && x >= 0 && x <= LAST_WEEK; }) : null;
-    return w && w.length ? w : PHOTO_WEEKS.slice();
+  function photoWeeks(schedule, lastWeek) {
+    var last = lastWeek == null ? LAST_WEEK : lastWeek;
+    var w = schedule && Array.isArray(schedule.photos) ? schedule.photos.filter(function (x) { return x === Math.floor(x) && x >= 0 && x <= last; }) : null;
+    return w && w.length ? w : [0, 4, 8, last].filter(function (x, i, all) { return x <= last && all.indexOf(x) === i; });
   }
   function poseOf(k) { return POSES.filter(function (p) { return p.k === k; })[0] || null; }
 
@@ -363,6 +391,8 @@
     prettyDate: prettyDate, shortDate: shortDate, journalFor: journalFor, mealTip: mealTip,
     dailyTotals: dailyTotals, emptyEntry: emptyEntry, mealsDone: mealsDone, sleepHours: sleepHours,
     isTime: isTime, cleanEntry: cleanEntry, dateAllowed: dateAllowed, range: range,
+    courseEnd: courseEnd, courseLastWeek: courseLastWeek, journalDateAllowed: journalDateAllowed,
+    bodyStart: bodyStart, bodyWeekNow: bodyWeekNow, bodyDateAllowed: bodyDateAllowed,
     MOODS: MOODS, EX_TYPES: EX_TYPES, LIMITS: LIMITS, LAST_WEEK: LAST_WEEK
   };
   if (typeof module === "object" && module.exports) module.exports = api;

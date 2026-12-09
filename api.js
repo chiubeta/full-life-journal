@@ -86,13 +86,15 @@
     }
     function weekData(w) {
       var first = FLJ.addDays(cohort.week0, w * 7), days = [];
-      for (var d = 0; d < 7; d++) { var ds = FLJ.addDays(first, d); if (ds <= today) days.push({ date: ds, entry: mem.entries[ds] || null }); }
+      for (var d = 0; d < 7; d++) { var ds = FLJ.addDays(first, d); if (FLJ.journalDateAllowed(cohort, ds, today)) days.push({ date: ds, entry: mem.entries[ds] || null }); }
       return { week: w, days: days, prevSleep: days.length ? prevSleep(first) : null };
     }
     function bodyWeek(w) {
       need(load().joined, "not_member", "你還沒加入這個梯次");
       w = Number(w);
-      need(w === Math.floor(w) && w >= 0 && w <= Math.min(FLJ.LAST_WEEK, FLJ.weekOf(FLJ.dayIndex(cohort.week0, today))), "bad_input", "不認得的週次");
+      var current = FLJ.bodyWeekNow(cohort, today);
+      need(current >= 0, "not_open", "還沒開放量身與拍照");
+      need(w === Math.floor(w) && w >= 0 && w <= current, "bad_input", "不認得的週次");
       return w;
     }
     /* 教練示範：三位假學員（每次產生一樣的資料）＋你自己 */
@@ -132,7 +134,8 @@
       bootstrap: function (p) {
         var s = load();
         var out = { sub: "Udemo-me", profile: s.profile, enrollments: s.joined ? [cohort] : [], today: today, lineName: "示範學員", cohort: p.cohortId === "demo" ? cohort : (p.cohortId ? null : undefined) };
-        if (s.profile && s.joined) { out.week = weekData(FLJ.weekOf(FLJ.dayIndex(cohort.week0, today))); out.week.cohortId = "demo"; }
+        var w = FLJ.cohortWeekNow(cohort, today);
+        if (s.profile && s.joined && w >= 0) { out.week = weekData(w); out.week.cohortId = "demo"; }
         return out;
       },
       saveProfile: function (p) {
@@ -149,13 +152,13 @@
       },
       getDay: function (p) {
         need(load().joined, "not_member", "你還沒加入這個梯次");
-        need(FLJ.dateAllowed(cohort.week0, p.date, today), "bad_date", "這一天不能記錄");
+        need(FLJ.journalDateAllowed(cohort, p.date, today), "bad_date", "這一天不能記錄");
         return { entry: mem.entries[p.date] || null, prevSleep: prevSleep(p.date) };
       },
       getWeek: function (p) {
         need(load().joined, "not_member", "你還沒加入這個梯次");
         var w = Number(p.week);
-        need(w >= 0 && w <= FLJ.LAST_WEEK && w === Math.floor(w), "bad_input", "不認得的週次");
+        need(w >= 0 && w <= FLJ.courseLastWeek(cohort) && w === Math.floor(w), "bad_input", "不認得的週次");
         return weekData(w);
       },
       coachInit: function () {
@@ -166,8 +169,14 @@
         var id = String(p.id || "").trim();
         need(FLJ.isCohortId(id), "bad_input", "代碼只能用英文、數字、- 和 _");
         need(FLJ.isDateStr(p.week0), "bad_input", "請選第 0 週開始日");
+        var bodyStart = String(p.bodyStart || ""), endDate = String(p.endDate || "");
+        need(!bodyStart || (FLJ.isDateStr(bodyStart) && bodyStart <= p.week0), "bad_input", "量身與拍照開放日不能晚於第 0 週日誌開始日");
+        need(!endDate || (FLJ.isDateStr(endDate) && endDate >= p.week0 && endDate <= FLJ.courseEnd({ week0: p.week0 })), "bad_input", "最後一天須在第 0 週日誌開始日至第 12 週最後一天之間");
         need(!coachCohorts().some(function (c) { return c.id === id; }), "bad_input", "這個代碼已經用過了，換一個");
-        var c = { id: id, name: String(p.name || "").trim().slice(0, 40) || id, week0: p.week0, schedule: null };
+        var schedule = {};
+        if (bodyStart && bodyStart < p.week0) schedule.bodyStart = bodyStart;
+        if (endDate) schedule.endDate = endDate;
+        var c = { id: id, name: String(p.name || "").trim().slice(0, 40) || id, week0: p.week0, schedule: Object.keys(schedule).length ? schedule : null };
         load().cohorts = (mem.cohorts || []).concat([c]); save();
         return Object.assign({ students: 0 }, c);
       },
@@ -193,7 +202,7 @@
       coachPhoto: function (p) { return actions.getPhoto(p); },
       getAll: function () {
         need(load().joined, "not_member", "你還沒加入這個梯次");
-        return { days: Object.keys(mem.entries).filter(function (d) { return FLJ.dateAllowed(cohort.week0, d, today); }).map(function (d) { return { date: d, entry: mem.entries[d] }; }) };
+        return { days: Object.keys(mem.entries).filter(function (d) { return FLJ.journalDateAllowed(cohort, d, today); }).map(function (d) { return { date: d, entry: mem.entries[d] }; }) };
       },
       getBody: function () {
         need(load().joined, "not_member", "你還沒加入這個梯次");
@@ -201,21 +210,21 @@
         return {
           measures: Object.keys(ms).map(Number).sort(function (a, b) { return a - b; }).map(function (w) { return { week: w, date: ms[w].date, v: ms[w].v }; }),
           photos: Object.keys(ps).map(function (k) { var x = ps[k]; return { week: x.week, pose: x.pose, date: x.date, thumb: x.thumb }; }),
-          photoWeeks: FLJ.photoWeeks(cohort.schedule)
+          photoWeeks: FLJ.photoWeeks(cohort.schedule, FLJ.courseLastWeek(cohort))
         };
       },
       saveMeasure: function (p) {
         var w = bodyWeek(p.week), m = FLJ.cleanMeasure(p.measure);
         mem.measures = mem.measures || {};
         if (!Object.keys(m.v).length) delete mem.measures[w];
-        else { need(FLJ.dateAllowed(cohort.week0, m.date, today), "bad_date", "量測日期要在開課後、今天以前"); mem.measures[w] = m; }
+        else { need(FLJ.bodyDateAllowed(cohort, w, m.date, today), "bad_date", "量測日期須在開放日期和本梯次最後一天之間，且不得晚於今天"); mem.measures[w] = m; }
         save();
         return actions.getBody().measures;
       },
       uploadPhoto: function (p) {
         var w = bodyWeek(p.week); need(FLJ.poseOf(p.pose), "bad_input", "不認得的角度");
         need(/^\/9j\//.test(p.data || "") && /^\/9j\//.test(p.thumb || ""), "bad_input", "照片格式不對，請重新選一張");
-        var key = w + "|" + p.pose, date = FLJ.dateAllowed(cohort.week0, p.date, today) ? p.date : today;
+        var key = w + "|" + p.pose, date = FLJ.bodyDateAllowed(cohort, w, p.date, today) ? p.date : today;
         try { localStorage.setItem(KEY + "-photo-" + key, p.data); }
         catch (e) { throw err("too_big", "示範模式的手機空間不夠，請先刪掉幾張照片"); }
         mem.photos = mem.photos || {};
@@ -236,7 +245,7 @@
       },
       saveDay: function (p) {
         need(load().joined, "not_member", "你還沒加入這個梯次");
-        need(FLJ.dateAllowed(cohort.week0, p.date, today), "bad_date", "這一天不能記錄");
+        need(FLJ.journalDateAllowed(cohort, p.date, today), "bad_date", "這一天不能記錄");
         var j = FLJ.journalFor(J.journals, FLJ.weekOf(FLJ.dayIndex(cohort.week0, p.date)), null);
         var clean = FLJ.cleanEntry(p.entry, j, J.common.tally);
         mem.versions = mem.versions || {};
