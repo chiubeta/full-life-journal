@@ -11,6 +11,9 @@ h1,h2{margin:0;line-height:1.2}
 h2{font-size:20px}
 
 .hero{background:var(--green);color:#fff;padding:22px 20px 16px;border-radius:0 0 28px 28px}
+.role-nav{display:flex;justify-content:flex-end;background:var(--green);padding:10px 20px 0}
+.role-link{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid rgba(255,255,255,.65);border-radius:12px;color:#fff;text-decoration:none;font-size:16px;font-weight:700}
+.role-nav + .hero{padding-top:4px}
 .hero .small{font-size:16px;opacity:.9}
 .hero h1{font-size:28px;margin:4px 0 12px}
 .hero-row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
@@ -115,6 +118,7 @@ textarea{resize:vertical;margin-top:8px;line-height:1.5}
 .has-tabs .wrap{padding-bottom:96px}
 .tabs{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;background:#fff;border-top:1px solid var(--line);padding:4px 8px calc(4px + env(safe-area-inset-bottom))}
 .tab{flex:1;min-height:52px;border:0;background:none;color:var(--soft);font-size:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border-radius:12px}
+.tab-coach{min-width:68px;padding:0 2px;text-decoration:none;white-space:nowrap}
 .tab span{font-size:20px;line-height:1.1;filter:grayscale(1);opacity:.7}
 .tab.on{color:var(--green);font-weight:700;background:var(--track)}
 .tab.on span{filter:none;opacity:1}

@@ -242,9 +242,10 @@
   function render(focusSelector) {
     var v = { loading: vLoading, error: vError, profile: vProfile, join: vJoin, nocohort: vNoCohort, badlink: vBadLink, before: vBefore, day: vDay, week: vWeek, review: vReview, measure: vMeasure, photos: vPhotos, compare: vCompare }[S.screen];
     var tab = S.screen === "before" && FLJ.bodyWeekNow(S.cohort, S.today) >= 0 ? "log" : TAB_OF[S.screen], html = v();
-    if (tab) html += tabs(tab);
+    var isCoach = S.boot && S.boot.isCoach === true && S.screen !== "loading";
+    if (tab || isCoach) html += tabs(tab, isCoach);
     if (S.viewer && (S.screen === "photos" || S.screen === "compare")) html += vViewer();
-    app.className = tab ? "has-tabs" : "";
+    app.className = tab || isCoach ? "has-tabs" : "";
     app.innerHTML = html;
     if (S.screen === "day") updateDayChecklist();
     if (S.screen === "compare" || S.viewer) loadVisibleFull();
@@ -418,12 +419,14 @@
 
   /* ---------- 下方分頁：日誌／量身／照片 ---------- */
   var TAB_OF = { day: "log", week: "log", review: "review", measure: "measure", photos: "photos", compare: "photos" };
-  function tabs(on) {
+  function tabs(on, isCoach) {
     function t(k, icon, label) {
       return '<button class="tab' + (on === k ? " on" : "") + '" data-act="tab" data-tab="' + k + '"' + (on === k ? ' aria-current="page"' : "") + '><span aria-hidden="true">' + icon + '</span>' + label + '</button>';
     }
-    return '<nav class="tabs" aria-label="切換頁面">' + t("log", "📒", "日誌") +
-      (S.today >= S.cohort.week0 ? t("review", "📊", "回顧") : "") + t("measure", "📏", "量身") + t("photos", "📷", "照片") + '</nav>';
+    var journalTabs = on ? t("log", "📒", "日誌") +
+      (S.today >= S.cohort.week0 ? t("review", "📊", "回顧") : "") + t("measure", "📏", "量身") + t("photos", "📷", "照片") : "";
+    var coachTab = isCoach ? '<a class="tab tab-coach" data-act="coach" href="' + esc(API.roleUrl(true)) + '"><span aria-hidden="true">📋</span>教練後台</a>' : "";
+    return '<nav class="tabs" aria-label="切換頁面">' + journalTabs + coachTab + '</nav>';
   }
   function openTab(k) {
     if (S.today < S.cohort.week0) {
@@ -907,6 +910,7 @@
     if (!b || b.disabled) return;
     var a = b.getAttribute("data-act"), k = b.getAttribute("data-k"), e = S.entry;
     switch (a) {
+      case "coach": window.FLJ_PERSIST(); return;
       case "reload": location.reload(); return;
       case "join": return doJoin();
       case "prev": return loadDay(FLJ.addDays(S.date, -1));

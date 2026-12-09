@@ -61,7 +61,9 @@
   function render() {
     var v = { loading: vLoading, error: vError, home: vHome, cohort: vCohort, student: vStudent }[C.screen];
     app.className = "coach";
-    app.innerHTML = v() + (C.viewer ? vViewer() : "");
+    var roleNav = C.screen === "loading" ? "" :
+      '<nav class="role-nav" aria-label="切換身分"><a class="role-link" href="' + esc(API.roleUrl(false)) + '">回我的日誌</a></nav>';
+    app.innerHTML = roleNav + v() + (C.viewer ? vViewer() : "");
     if (C.viewer) loadFull();
   }
   function vLoading() { return loadingMarkup; }

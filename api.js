@@ -276,6 +276,17 @@
   }
 
   window.FLJ_API = demo ? fake() : real();
+  window.FLJ_API.roleUrl = function (coach) {
+    var url = new URL(location.href);
+    var next = new URLSearchParams();
+    var cohort = url.searchParams.get("c");
+    if (cohort) next.set("c", cohort);
+    if (url.searchParams.get("demo") === "1") next.set("demo", "1");
+    if (coach) next.set("coach", "1");
+    url.search = next.toString();
+    url.hash = "";
+    return url.href;
+  };
   var call = window.FLJ_API.call;
   window.FLJ_API.call = function (action, payload) {
     return call(action, payload).then(function (r) { return FLJ.cleanResponse(r, ""); });
