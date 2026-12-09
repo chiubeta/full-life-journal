@@ -205,10 +205,17 @@
         return { days: Object.keys(mem.entries).filter(function (d) { return FLJ.journalDateAllowed(cohort, d, today); }).map(function (d) { return { date: d, entry: mem.entries[d] }; }) };
       },
       getBody: function () {
+        return Object.assign(actions.getMeasures(), actions.getPhotos());
+      },
+      getMeasures: function () {
         need(load().joined, "not_member", "你還沒加入這個梯次");
-        var ms = mem.measures || {}, ps = mem.photos || {};
+        var ms = mem.measures || {};
+        return { measures: Object.keys(ms).map(Number).sort(function (a, b) { return a - b; }).map(function (w) { return { week: w, date: ms[w].date, v: ms[w].v }; }) };
+      },
+      getPhotos: function () {
+        need(load().joined, "not_member", "你還沒加入這個梯次");
+        var ps = mem.photos || {};
         return {
-          measures: Object.keys(ms).map(Number).sort(function (a, b) { return a - b; }).map(function (w) { return { week: w, date: ms[w].date, v: ms[w].v }; }),
           photos: Object.keys(ps).map(function (k) { var x = ps[k]; return { week: x.week, pose: x.pose, date: x.date, thumb: x.thumb }; }),
           photoWeeks: FLJ.photoWeeks(cohort.schedule, FLJ.courseLastWeek(cohort))
         };
@@ -219,7 +226,7 @@
         if (!Object.keys(m.v).length) delete mem.measures[w];
         else { need(FLJ.bodyDateAllowed(cohort, w, m.date, today), "bad_date", "量測日期須在開放日期和本梯次最後一天之間，且不得晚於今天"); mem.measures[w] = m; }
         save();
-        return actions.getBody().measures;
+        return actions.getMeasures().measures;
       },
       uploadPhoto: function (p) {
         var w = bodyWeek(p.week); need(FLJ.poseOf(p.pose), "bad_input", "不認得的角度");

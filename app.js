@@ -92,7 +92,7 @@
     S.cohort = c; lsSet("flj-cohort", c.id);
     S.cache = {}; S.loaded = {}; S.prevBefore = {};
     S.mDraft = null;
-    S.allLoaded = false; S.body = null; S.full = {}; S.extraWeeks = []; S.viewer = null; S.uploading = {};
+    S.allLoaded = false; S.body = {}; S.full = {}; S.extraWeeks = []; S.viewer = null; S.uploading = {};
     var last = FLJ.courseEnd(c);
     S.maxDate = S.today < last ? S.today : last;
     if (S.today < c.week0) return go("before");
@@ -433,11 +433,15 @@
     if (k === "log") return loadDay(S.date || S.maxDate);
     flush();
     if (k === "review") return openReview();
-    if (S.body) { go(k === "measure" ? "measure" : "photos"); window.scrollTo(0, 0); return; }
+    var measure = k === "measure", screen = measure ? "measure" : "photos";
+    var part = measure ? "measures" : "photos";
+    if (S.body[part]) { go(screen); window.scrollTo(0, 0); return; }
     go("loading");
-    API.call("getBody", { cohortId: S.cohort.id }).then(function (b) {
-      S.body = b; S.mWeek = FLJ.bodyWeekNow(S.cohort, S.today); S.mDraft = null;
-      go(k === "measure" ? "measure" : "photos"); window.scrollTo(0, 0);
+    API.call(measure ? "getMeasures" : "getPhotos", { cohortId: S.cohort.id }).then(function (b) {
+      S.body[part] = b[part];
+      if (measure) { S.mWeek = FLJ.bodyWeekNow(S.cohort, S.today); S.mDraft = null; }
+      else S.body.photoWeeks = b.photoWeeks;
+      go(screen); window.scrollTo(0, 0);
     }).catch(showError);
   }
   function weekLast(w) { var d = FLJ.addDays(S.cohort.week0, w * 7 + 6); return d < S.maxDate ? d : S.maxDate; }
