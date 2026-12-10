@@ -1,4 +1,4 @@
-/* 全新生活日誌：01 清新葉綠（已填＝實線框，未填＝虛線框；圓形＋按鈕；倒梯形水杯） */
+/* 全新生活日誌：清新葉綠 */
 :root{--green:#2e7d4f;--green-d:#1d5a37;--mint:#6fc39a;--line:#b9d6c3;--solid:#8fc4a3;--bg:#f3f8f4;--ink:#17251c;--soft:#5b6b60;--track:#e3eee6;--red:#b3261e}
 *{box-sizing:border-box;min-width:0}
 html{-webkit-text-size-adjust:100%}
@@ -70,16 +70,28 @@ textarea{resize:vertical;margin-top:8px;line-height:1.5}
 .check.on{border:0;background:var(--green)}
 
 .meals{display:flex;flex-direction:column;gap:10px}
-/* 還沒填：灰底、灰虛線、字變淡；已填：白底、綠色實線 */
-.meal{background:#f6f8f7;border:2px dashed #d2dbd5;border-radius:16px;padding:12px 14px;display:flex;align-items:center;gap:12px}
-.meal:not(.done):not(.editing) h2,.meal:not(.done):not(.editing) .tip,.meal:not(.done):not(.editing) .hint{opacity:1}
-.meal.done{background:#fff;border:2px solid var(--green)}
-.meal.editing{display:block;background:#fff;border:2px solid var(--green)}
-.field.inline.meal-food{align-items:flex-start}
-.meal-food>span{padding-top:9px;flex:none}
-.meal-food>textarea{flex:1}
-.meal .food{margin-top:2px}
-.tip{font-size:14px;color:var(--green);margin-top:4px}
+.meal{background:#f7faf8;border:1px solid var(--line);border-radius:16px;padding:10px 14px}
+.meal.done,.meal.editing{background:#fff}
+.meal.editing{border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
+.meal-header,.meal-meta{display:flex;align-items:center;gap:6px 10px}
+.meal-header{justify-content:space-between}
+.meal-header>button{flex:none}
+.meal-meta{flex-wrap:wrap}
+.meal-header .link{padding:0 4px}
+.meal-detail{font-size:.875rem;color:var(--soft);font-variant-numeric:tabular-nums}
+.meal-add{border-color:var(--line);background:transparent}
+.meal-add svg{width:16px;height:16px}
+.meal-content{display:flow-root}
+.meal-content .meal-thumb{float:right;margin:0 0 4px 10px}
+.meal .food{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.meal-advice{display:flex;flex-wrap:wrap;gap:2px 8px;margin-top:6px;color:var(--soft);font-size:.875rem;line-height:1.45}
+.meal-advice-label{font-weight:700}
+.meal-advice-item{white-space:nowrap}
+.meal-actions{flex-wrap:wrap}
+.meal-clear{margin-inline-end:auto}
+.meal-actions .btn{padding-inline:14px}
+.meal-photo-status{margin-top:4px;color:var(--soft)}
+.meal-photo-status .link{padding-inline:0;text-align:left}
 
 .tally{display:flex;align-items:center;gap:10px;margin-top:12px}
 .tl{display:flex;justify-content:space-between;gap:8px;font-size:16px}
@@ -116,12 +128,10 @@ textarea{resize:vertical;margin-top:8px;line-height:1.5}
 
 /* ---------- M2：下方分頁、量身、照片 ---------- */
 .has-tabs .wrap{padding-bottom:96px}
-.tabs{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;background:#fff;border-top:1px solid var(--line);padding:4px 8px calc(4px + env(safe-area-inset-bottom))}
-.tab{flex:1;min-height:52px;border:0;background:none;color:var(--soft);font-size:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border-radius:12px}
-.tab-coach{min-width:68px;padding:0 2px;text-decoration:none;white-space:nowrap}
-.tab span{font-size:20px;line-height:1.1;filter:grayscale(1);opacity:.7}
-.tab.on{color:var(--green);font-weight:700;background:var(--track)}
-.tab.on span{filter:none;opacity:1}
+.tabs{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;gap:2px;background:#fff;border-top:1px solid var(--line);padding:4px 6px calc(4px + env(safe-area-inset-bottom))}
+.tabs .tab{flex:1;min-width:0;min-height:52px;border:0;padding:4px 2px;background:none;color:var(--soft);font-size:.875rem;line-height:1.15;text-decoration:none;text-align:center;display:grid;grid-template-rows:21px auto;align-content:start;justify-items:center;align-items:start;gap:3px;border-radius:10px}
+.tabs .tab svg{display:block;width:21px;height:21px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tabs .tab.on{color:var(--green-d);font-weight:700;background:var(--track)}
 .back{border:0;background:none;color:#fff;font-size:16px;padding:0;min-height:44px}
 .wks{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
 .wks::-webkit-scrollbar{display:none}
@@ -204,7 +214,6 @@ textarea{resize:vertical;margin-top:8px;line-height:1.5}
 .rtable th,.rtable td{padding:8px 4px;border-top:1px solid var(--track);white-space:nowrap}
 .rtable thead th{border-top:0;font-size:14px;color:var(--soft);font-weight:500}
 .rtable tbody th{font-weight:700;color:var(--green)}
-.tabs .tab{font-size:14px}
 
 /* ---------- M4：教練後台 ---------- */
 .ccard,.scard{display:block;width:100%;text-align:left;border:0;cursor:pointer}
@@ -244,8 +253,8 @@ textarea{resize:vertical;margin-top:8px;line-height:1.5}
 /* 可見的同步提示與足夠的操作面積 */
 button{min-width:44px;min-height:44px}
 [hidden]{display:none!important}
-.hint,.tip,.foot,.status,small{font-size:16px}
-.tabs .tab,.daynav button,.weekbtn,.back,.wk,.sortbtn{font-size:16px}
+.hint,.foot,.status,small{font-size:16px}
+.daynav button,.weekbtn,.back,.wk,.sortbtn{font-size:16px}
 .cup{min-width:44px;min-height:48px}
 .sync-bar{position:fixed;left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom));z-index:20;display:flex;align-items:center;justify-content:space-between;gap:12px;background:#eef9f0;color:var(--green-d);border:2px solid var(--green);border-radius:12px;padding:12px;font-size:18px;font-weight:700;box-shadow:0 2px 8px #0003}
 .sync-bar button{flex:none}
@@ -268,7 +277,7 @@ progress.bar::-moz-progress-bar{background:var(--green);border-radius:6px}
 
 /* 小狐狸只佔用標題旁的空間，操作區保留原寬度。 */
 .fox-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.meal-heading{padding:0 16px;background:#fff4d7;border-radius:16px}
+.meal-heading{min-height:48px;padding:4px 14px;background:#fff4d7;border-radius:16px}
 .fox{position:relative;display:block;flex:none;width:clamp(64px,20vw,86px);aspect-ratio:1;pointer-events:none;transform-origin:50% 83%;animation:var(--gesture) var(--pace,4s) ease-in-out infinite}
 .fox::before,.fox-run::after{content:"";position:absolute;inset:0;background:var(--pose) center / contain no-repeat}
 .fox-welcome{--pose:url("img/fox/welcome.webp");--gesture:fox-wave;--pace:5.5s}
@@ -280,6 +289,7 @@ progress.bar::-moz-progress-bar{background:var(--green);border-radius:6px}
 .fox-dream i:nth-child(1){left:60%;top:28%;font-size:.72em}
 .fox-dream i:nth-child(2){left:69%;top:19%;font-size:.86em;animation-delay:.45s}
 .fox-dream i:nth-child(3){left:79%;top:10%;animation-delay:.9s}
+.meal-heading .fox{width:44px}
 .fox-write{--pose:url("img/fox/write.webp");--gesture:fox-write;--pace:4s;animation-delay:-1.2s}
 .fox-run{--pose:url("img/fox/run-reach.webp");--gesture:fox-run;--pace:.56s}
 .fox-run::before{animation:fox-reach .56s steps(1,end) infinite}
@@ -315,12 +325,14 @@ progress.bar::-moz-progress-bar{background:var(--green);border-radius:6px}
   .fox-dream i{opacity:1}
 }
 
-.meal-side{display:flex;align-items:center;gap:6px;flex-shrink:0}
 .meal-thumb{width:56px;height:56px;border:1px solid #d2dbd5;border-radius:10px;padding:0;overflow:hidden;background:#f6f8f7;color:inherit;font-size:13px;cursor:pointer}
 .meal-thumb img,.meal-photo-preview{width:100%;height:100%;object-fit:cover;display:block}
 .meal-photo-preview{width:76px;height:76px;border-radius:10px}
-.meal-photo-field{margin:12px 0}.meal-photo-field>div{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
-.meal-photo-field input{position:absolute;width:1px;height:1px;opacity:0}.meal-photo-field label:focus-within{outline:2px solid var(--green);outline-offset:2px}
+.meal-photo-remove{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:10px;background:#fff2f1;color:#a92724;cursor:pointer}
+.meal-photo-remove svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.meal-photo-remove:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.meal-photo-field{margin:12px 0}.meal-photo-field>b{font-size:1rem;color:var(--soft);font-weight:500}.meal-photo-field>div{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.meal-photo-field label{display:inline-flex;align-items:center}.meal-photo-field input{position:absolute;width:1px;height:1px;opacity:0}.meal-photo-field label:focus-within{outline:2px solid var(--green);outline-offset:2px}
 .meal-photo-dialog{width:min(92vw,640px);max-height:90vh;border:0;border-radius:16px;padding:16px;color:inherit}
 .meal-photo-dialog::backdrop{background:#000b}.meal-photo-dialog header{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .meal-photo-dialog img{max-width:100%;max-height:70vh;display:block;margin:8px auto;object-fit:contain}

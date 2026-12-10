@@ -227,8 +227,13 @@
     return queue;
   }
   function retry() { flush(); }
+  function retryMealPhotos() {
+    if (mealPhotos) mealPhotos.sync(true);
+    setStatus();
+  }
   function setStatus() {
     var hasPending = Object.keys(pending).length > 0;
+    var photoSync = mealPhotos && mealPhotos.syncState(), photoPending = photoSync && photoSync.pending;
     var bar = document.getElementById("syncBar");
     if (!bar) {
       bar = document.createElement("div");
@@ -236,12 +241,14 @@
       bar.className = "sync-bar";
       bar.hidden = true;
       bar.innerHTML = '<span role="status"></span><button type="button" class="btn ghost" hidden>重試</button>';
-      bar.lastChild.addEventListener("click", retry);
+      bar.lastChild.addEventListener("click", function () { retry(); retryMealPhotos(); });
       document.body.appendChild(bar);
     }
-    var syncError = hasPending && S.syncError;
-    bar.hidden = !hasPending && !storageWarn && !S.syncNotice;
-    var text = storageWarn || syncError || (hasPending ? "同步中，可繼續填寫" : S.syncNotice || "");
+    var syncError = (hasPending && S.syncError) || (photoSync && photoSync.failed && "餐照尚未同步，請重試");
+    var working = hasPending || photoPending;
+    bar.hidden = !working && !storageWarn && !S.syncNotice;
+    var progress = navigator.onLine === false ? "等待網路，可繼續填寫" : "同步中，可繼續填寫";
+    var text = storageWarn || syncError || (working ? progress : S.syncNotice || "");
     if (bar.firstChild.textContent !== text) bar.firstChild.textContent = text;
     bar.lastChild.hidden = !syncError;
     document.body.classList.toggle("has-pending", !bar.hidden);
@@ -429,15 +436,28 @@
 
   /* ---------- 下方分頁：日誌／量身／照片 ---------- */
   var TAB_OF = { day: "log", week: "log", review: "review", measure: "measure", photos: "photos", compare: "photos" };
+  var TAB_ICONS = {
+    log: '<path d="M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2zM5 17h14M9 8h6m-6 4h6"/>',
+    review: '<path d="M4 4v16h16M8 16v-3m4 3V9m4 7V6"/>',
+    measure: '<path d="m3 16 13-13 5 5-13 13zM7 12l2 2m1-5 2 2m1-5 2 2"/>',
+    photos: '<path d="M4 7h4l2-3h4l2 3h4v12H4z"/><circle cx="12" cy="13" r="3"/>',
+    coach: '<path d="M9 5H6v15h12V5h-3m-6-1h6v4H9zM9 12h6m-6 4h6"/>'
+  };
   function tabs(on, isCoach) {
-    function t(k, icon, label) {
-      return '<button class="tab' + (on === k ? " on" : "") + '" data-act="tab" data-tab="' + k + '"' + (on === k ? ' aria-current="page"' : "") + '><span aria-hidden="true">' + icon + '</span>' + label + '</button>';
+    function tabIcon(k) {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true">' + TAB_ICONS[k] + '</svg>';
     }
-    var journalTabs = on ? t("log", "📒", "日誌") +
-      (S.today >= S.cohort.week0 ? t("review", "📊", "回顧") : "") + t("measure", "📏", "量身") + t("photos", "📷", "照片") : "";
-    var coachTab = isCoach ? '<a class="tab tab-coach" data-act="coach" href="' + esc(API.roleUrl(true)) + '"><span aria-hidden="true">📋</span>教練後台</a>' : "";
+    function t(k, label) {
+      return '<button class="tab' + (on === k ? " on" : "") + '" data-act="tab" data-tab="' + k + '"' +
+        (on === k ? ' aria-current="page"' : "") + '>' + tabIcon(k) + '<span>' + label + '</span></button>';
+    }
+    var journalTabs = on ? t("log", "日誌") +
+      (S.today >= S.cohort.week0 ? t("review", "回顧") : "") + t("measure", "量身") + t("photos", "照片") : "";
+    var coachTab = isCoach ? '<a class="tab" data-act="coach" href="' + esc(API.roleUrl(true)) + '">' +
+      tabIcon("coach") + '<span>教練後台</span></a>' : "";
     return '<nav class="tabs" aria-label="切換頁面">' + journalTabs + coachTab + '</nav>';
   }
+
   function openTab(k) {
     if (S.today < S.cohort.week0) {
       if (k === "log") { go("before"); window.scrollTo(0, 0); return; }
@@ -856,12 +876,8 @@
   }
 
   function mealPhotoButton(m) {
-    if (!mealPhotos) return "";
-    var state = mealPhotoStatus(m.k);
-    if (!state.photo && !state.unsynced) return "";
-    return '<div>' + (state.photo ? '<button type="button" class="meal-thumb" data-act="viewMealPhoto" data-k="' + m.k +
-      '" data-meal-thumb="' + m.k + '" aria-label="放大' + esc(m.name) + '照片">照片</button>' : "") +
-      photoStatusLine(state, m.k) + '</div>';
+    return '<button type="button" class="meal-thumb" data-act="viewMealPhoto" data-k="' + m.k +
+      '" data-meal-thumb="' + m.k + '" aria-label="放大' + esc(m.name) + '照片">照片</button>';
   }
 
   function mealPhotoEditor(m) {
@@ -871,16 +887,19 @@
     var preview = showPhoto ? '<img class="meal-photo-preview" alt="' + esc(m.name) + '照片預覽"' +
       (draft && draft.image ? ' src="' + FLJ.safePhoto("data:image/jpeg;base64," + draft.image.thumb) + '"' :
       ' data-meal-thumb="' + m.k + '"') + '>' : "";
-    return '<div class="meal-photo-field" data-meal-photo-field="' + m.k + '"><b>照片（選填）</b><div>' + preview +
-      '<label class="btn ghost">' + (showPhoto ? "更換" : "＋ 加照片") +
-      '<input type="file" accept="image/*" data-meal-upload="' + m.k + '" aria-label="' + (showPhoto ? "更換" : "加入") + esc(m.name) + '照片"></label>' +
-      (showPhoto ? '<button type="button" class="btn ghost" data-act="removeMealPhoto" data-k="' + m.k + '">移除</button>' : "") +
+    var control = showPhoto
+      ? '<button type="button" class="meal-photo-remove" data-act="removeMealPhoto" data-k="' + m.k + '" aria-label="移除' + esc(m.name) + '照片">' +
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5"/></svg></button>'
+      : (draft && draft.loading ? "" : '<label class="btn ghost">＋ 加照片' +
+        '<input type="file" accept="image/*" data-meal-upload="' + m.k + '" aria-label="加入' + esc(m.name) + '照片"></label>');
+    return '<div class="meal-photo-field" data-meal-photo-field="' + m.k + '"><b>照片（選填）</b><div>' + preview + control +
       '</div>' + (draft && draft.error ? '<small role="alert">' + esc(draft.error) + '</small>' : "") +
       (draft && draft.loading ? '<small role="status">正在處理照片…</small>' : "") +
       photoStatusLine(state, m.k) + '</div>';
   }
 
   function refreshMealPhotos(cid, date) {
+    setStatus();
     if (!S.cohort || (cid && cid !== S.cohort.id)) return;
     if (S.screen === "week") { render(); return; }
     if (S.screen !== "day" || (date && date !== S.date)) return;
@@ -953,13 +972,15 @@
     mealDrafts.delete(key);
     S.editing = null;
     S.entry = FLJ.cleanEntry(S.entry, S.journal, TALLY);
+    var photoChange = editPhoto && mealPhotos.change(cid, date, meal, food ? draft.image : null);
     changed();
     render();
-    if (!editPhoto) return;
-    mealPhotos.change(cid, date, meal, food ? draft.image : null).then(function () {
+    if (!photoChange) return;
+    photoChange.then(function () {
       refreshMealPhotos(cid, date);
       mealPhotos.sync();
     }).catch(function () {
+      setStatus();
       if (S.cohort.id !== cid || S.date !== date) return;
       S.syncNotice = "餐點文字已保存，照片無法儲存在手機，請重新選一張";
       clearTimeout(noticeTimer);
@@ -989,27 +1010,31 @@
   function cMeals(j, e, isToday) {
     return daySectionOpen("meals", "meals") +
       '<div class="fox-heading meal-heading" id="meal-heading">' + dayHeading("meals", "餐點記錄") + fox("write") + '</div>' + j.meals.map(function (m) {
-      var x = S.forms.meals[m.k] || e.meals[m.k], done = !!(x && x.food), tip = FLJ.mealTip(m);
-      var when = m.opt ? "可吃可不吃" : "";
+      var x = S.forms.meals[m.k] || e.meals[m.k], done = !!(x && x.food);
+      var advice = m.items.length ? '<div class="meal-advice"><span class="meal-advice-label">建議</span>' +
+        FLJ.mealTip(m).split("・").map(function (item) { return '<span class="meal-advice-item">' + esc(item) + '</span>'; }).join("") + '</div>' : "";
+      var when = m.opt ? '<span class="meal-detail">可吃可不吃</span>' : "";
+      var name = '<h2>' + esc(m.name) + '</h2>';
       if (S.editing === m.k) {
         var t = x && x.time ? x.time : (isToday ? nowHM() : "");
         return '<form class="meal editing" data-form="meal" data-k="' + m.k + '">' +
-          '<div class="row-head"><h2>' + esc(m.name) + '</h2><span class="hint">' + when + '</span></div>' +
-          '<label class="field inline meal-food"><span>吃了什麼</span><textarea name="food" rows="2" maxlength="' + FLJ.LIMITS.food + '">' + esc(x ? x.food : "") + '</textarea></label>' +
-          '<label class="field inline"><span>時間</span><input name="time" type="time" value="' + esc(t) + '"></label>' +
-          '<div class="tip">建議　' + esc(tip) + '</div>' +
-          mealPhotoEditor(m) +
-          '<div class="actions">' + (done ? '<button type="button" class="btn ghost" data-act="clearMeal" data-k="' + m.k + '">清除</button>' : "") +
+          '<div class="meal-meta">' + name + when + '</div>' +
+          '<label class="field"><span>吃了什麼</span><textarea name="food" rows="2" maxlength="' + FLJ.LIMITS.food + '">' + esc(x ? x.food : "") + '</textarea></label>' +
+          '<label class="field"><span>時間</span><input name="time" type="time" value="' + esc(t) + '"></label>' +
+          advice + mealPhotoEditor(m) +
+          '<div class="actions meal-actions">' + (done ? '<button type="button" class="link meal-clear" data-act="clearMeal" data-k="' + m.k + '">清除</button>' : "") +
           '<button type="button" class="btn ghost" data-act="cancel">取消</button><button type="submit" class="btn">儲存</button></div></form>';
       }
-      return '<div class="meal' + (done ? " done" : "") + '"><div class="grow">' +
-        '<div class="row-head"><h2>' + esc(m.name) + '</h2><span class="hint">' + esc(done ? x.time : when) + '</span></div>' +
-        (done ? '<div class="food">' + esc(x.food) + '</div>' : "") +
-        '<div class="tip">建議　' + esc(tip) + '</div></div>' +
-        '<div class="meal-side">' + (done ? mealPhotoButton(m) : (mealPhotos ? photoStatusLine(mealPhotoStatus(m.k), m.k) : "")) +
-        (done ? '<button class="link" data-act="edit" data-k="' + m.k + '" aria-label="修改' + esc(m.name) + '">修改</button>'
-          : '<button class="round on" data-act="edit" data-k="' + m.k + '" aria-label="寫下' + esc(m.name) + '吃了什麼">' + PLUS + '</button>') +
-        '</div></div>';
+      var photo = mealPhotos && mealPhotoStatus(m.k);
+      var detail = done && x.time ? '<time class="meal-detail" datetime="' + esc(x.time) + '">' + esc(x.time) + '</time>' : (done ? "" : when);
+      var edit = done
+        ? '<button type="button" class="link" data-act="edit" data-k="' + m.k + '" aria-label="修改' + esc(m.name) + '">修改</button>'
+        : '<button type="button" class="round meal-add" data-act="edit" data-k="' + m.k + '" aria-label="寫下' + esc(m.name) + '吃了什麼">' + PLUS + '</button>';
+      var content = done ? '<div class="meal-content">' + (photo && photo.photo ? mealPhotoButton(m) : "") +
+        '<p class="food">' + esc(x.food) + '</p></div>' : "";
+      return '<div class="meal' + (done ? " done" : "") + '">' +
+        '<div class="meal-header"><div class="meal-meta">' + name + detail + '</div>' + edit + '</div>' +
+        content + advice + (photo && (photo.unsynced || photo.failed) ? '<div class="meal-photo-status">' + photoStatusLine(photo, m.k) + '</div>' : "") + '</div>';
     }).join("") + '</section>';
   }
 
@@ -1095,9 +1120,12 @@
       case "water": var n = Number(b.getAttribute("data-n")); e.water = e.water === n ? n - 1 : n; break;
       case "edit": S.editing = k; S.exForm = null; render("[data-form=meal] [name=food]"); return;
       case "cancel": mealDrafts.delete(mealDraftKey(S.editing)); S.editing = null; render(); return;
-      case "removeMealPhoto": mealDrafts.set(mealDraftKey(k), { image: null }); refreshMealPhotos(); return;
+      case "removeMealPhoto":
+        mealDrafts.set(mealDraftKey(k), { image: null }); refreshMealPhotos();
+        var picker = app.querySelector("[data-meal-upload]"); if (picker) picker.focus();
+        return;
       case "viewMealPhoto": return showMealPhoto(k);
-      case "retryMealPhoto": return mealPhotos.sync(true);
+      case "retryMealPhoto": return retryMealPhotos();
       case "clearMeal": return commitMeal(k, "", "", true);
       case "inc": e.tally[k] = Math.min(FLJ.LIMITS.tally, (e.tally[k] || 0) + 1); break;
       case "dec": e.tally[k] = Math.max(0, (e.tally[k] || 0) - 1); if (!e.tally[k]) delete e.tally[k]; break;
@@ -1203,7 +1231,8 @@
   document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") flush(); });
 
   window.addEventListener("online", retry);
-  window.addEventListener("online", function () { if (mealPhotos) mealPhotos.sync(true); });
+  window.addEventListener("online", retryMealPhotos);
+  window.addEventListener("offline", setStatus);
   window.addEventListener("pagehide", window.FLJ_PERSIST);
   start();
 })();

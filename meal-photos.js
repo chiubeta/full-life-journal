@@ -34,6 +34,7 @@
 
   function create(api, owner, waitingForDay, notify) {
     var saved = new Map(), pending = new Map(), thumbs = new Map(), syncing = null, failed = new Set();
+    var staging = 0;
     var prefix = JSON.stringify([owner, api.demo ? "demo" : "live"]).slice(0, -1) + ",";
     function key(cid, date, meal) { return prefix + JSON.stringify([cid, date, meal]).slice(1); }
     function keys(name) {
@@ -62,18 +63,27 @@
       };
     }
 
+    function syncState() {
+      return { pending: staging > 0 || pending.size > 0, failed: !staging && pending.size > 0 && failed.size === pending.size };
+    }
+
     async function change(cid, date, meal, image) {
       var k = key(cid, date, meal), name = api.demo ? "saved" : "pending";
       var item = { id: image ? crypto.randomUUID() : null, op: crypto.randomUUID(), version: Math.max(Date.now(), (pending.get(k) || {}).version + 1 || 0), image: image };
-      await store(name, "readwrite", function (s) {
-        if (api.demo && !image) return s.delete(k);
-        return s.put(item, k);
-      });
-      if (api.demo) {
-        if (image) saved.set(k, item.id); else saved.delete(k);
-      } else pending.set(k, { id: item.id, op: item.op, version: item.version });
-      thumbs.delete(k);
-      failed.delete(k);
+      if (!api.demo) staging++;
+      try {
+        await store(name, "readwrite", function (s) {
+          if (api.demo && !image) return s.delete(k);
+          return s.put(item, k);
+        });
+        if (api.demo) {
+          if (image) saved.set(k, item.id); else saved.delete(k);
+        } else pending.set(k, { id: item.id, op: item.op, version: item.version });
+        thumbs.delete(k);
+        failed.delete(k);
+      } finally {
+        if (!api.demo) staging--;
+      }
     }
 
     function remoteParams(cid, date, meal) {
@@ -84,13 +94,15 @@
       if (api.demo || navigator.onLine === false) return;
       if (retry) failed.clear();
       if (syncing) return syncing;
+      var moreChanges = false;
       syncing = (async function () {
         for (var k of pending.keys()) {
           if (failed.has(k)) continue;
           var parts = JSON.parse(k), cid = parts[2], date = parts[3], meal = parts[4];
           if (waitingForDay(cid, date)) continue;
+          var item = null;
           try {
-            var item = await store("pending", "readonly", function (s) { return s.get(k); });
+            item = await store("pending", "readonly", function (s) { return s.get(k); });
             if (!item) { pending.delete(k); continue; }
             pending.set(k, { id: item.id, op: item.op, version: item.version });
             var r = await api.call("saveMealPhoto", Object.assign(remoteParams(cid, date, meal), {
@@ -104,11 +116,16 @@
             });
             if (pending.has(k) && pending.get(k).op === item.op) pending.delete(k);
             thumbs.delete(k);
-          } catch (error) { failed.add(k); }
-          notify(cid, date);
+          } catch (error) {
+            if (!item || (pending.get(k) || {}).op === item.op) failed.add(k);
+          } finally {
+            if (item && pending.has(k) && pending.get(k).op !== item.op) moreChanges = true;
+            notify(cid, date);
+          }
         }
       })().finally(function () {
         syncing = null;
+        if (moreChanges) sync();
       });
       return syncing;
     }
@@ -150,7 +167,7 @@
       return photoUrl(r.data);
     }
 
-    return { init: init, absorb: absorb, status: status, change: change, sync: sync, thumbnails: thumbnails, full: full };
+    return { init: init, absorb: absorb, status: status, syncState: syncState, change: change, sync: sync, thumbnails: thumbnails, full: full };
   }
 
   window.FLJ_MEAL_PHOTOS = { create: create };
