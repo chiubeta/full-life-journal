@@ -5,6 +5,7 @@
   var loadingMarkup = app.innerHTML;
   var TALLY = J.common.tally;
   var S = { screen: "loading" };
+  var mealPhotos, mealDrafts = new Map(), mealObserver;
   var saveTimer = null, retryTimer = null, noticeTimer = null, queue = Promise.resolve(), dirty = false;
   var pending = {}, records = {}, owner = "", draining = false, storageWarn = "";
   var STORE = "flj-draft-v2|", RETAIN = 14 * 86400000;
@@ -90,6 +91,12 @@
 
   function openCohort(c) {
     S.cohort = c; lsSet("flj-cohort", c.id);
+    if (!mealPhotos && owner && (API.demo || S.boot.mealPhotos === true)) {
+      mealPhotos = FLJ_MEAL_PHOTOS.create(API, owner, function (cid, date) {
+        return !!pending[recordKey(cid, "day", date)];
+      }, refreshMealPhotos);
+      mealPhotos.init().then(function () { refreshMealPhotos(); mealPhotos.sync(); }).catch(function () {});
+    }
     S.cache = {}; S.loaded = {}; S.prevBefore = {};
     S.mDraft = null;
     S.allLoaded = false; S.body = {}; S.full = {}; S.extraWeeks = []; S.viewer = null; S.uploading = {};
@@ -118,6 +125,7 @@
     (r.days || []).forEach(function (x) {
       var local = records[recordKey(S.cohort.id, "day", x.date)];
       S.cache[x.date] = local && local.entry ? clone(local.entry) : x.entry;
+      if (mealPhotos) mealPhotos.absorb(S.cohort.id, x.date, FLJ.journalFor(J.journals, wkOf(x.date), S.cohort.schedule).meals, x.mealPhotos);
     });
     S.loaded[r.week] = true;
     S.prevBefore[r.week] = r.prevSleep || null;
@@ -179,7 +187,7 @@
   function drain() {
     if (draining || !owner || navigator.onLine === false) return queue;
     var keys = Object.keys(pending);
-    if (!keys.length) return queue;
+    if (!keys.length) { if (mealPhotos) mealPhotos.sync(); return queue; }
     clearTimeout(retryTimer);
     draining = true;
     S.syncError = "";
@@ -210,6 +218,7 @@
       });
     }, Promise.resolve()).then(function () {
       draining = false; setStatus();
+      if (mealPhotos) mealPhotos.sync();
       // 儲存期間若又有修改，優先送最新版；暫時斷線時，等網路恢復或稍後再試。
       if (Object.keys(pending).some(function (key) { return keys.indexOf(key) < 0 || pending[key].version > started[key]; })) return drain();
       if (retryNetwork && navigator.onLine !== false) retryTimer = setTimeout(retry, 10000);
@@ -247,6 +256,7 @@
     if (S.viewer && (S.screen === "photos" || S.screen === "compare")) html += vViewer();
     app.className = tab || isCoach ? "has-tabs" : "";
     app.innerHTML = html;
+    watchMealPhotos();
     if (S.screen === "day") updateDayChecklist();
     if (S.screen === "compare" || S.viewer) loadVisibleFull();
     setStatus();
@@ -412,7 +422,7 @@
           (e.mood.pick ? '<span class="emo" aria-label="' + esc(e.mood.pick) + '">' + (MOOD_EMOJI[e.mood.pick] || "") + '</span>' : "");
       }
       rows += '<button class="dayrow' + (ds === S.today ? " today" : "") + '" data-act="openDay" data-d="' + ds + '" aria-label="打開' + name + '的日誌">' +
-        '<span class="dname">' + name + '</span>' + chips + '</button>';
+        '<span class="dname">' + name + '</span>' + chips + mealPhotoCount(ds, j, e) + '</button>';
     }
     return h + '<main class="wrap"><div class="days">' + rows + '</div></main>';
   }
@@ -745,7 +755,7 @@
     g.drawImage(img, 0, 0, c.width, c.height);
     return c.toDataURL("image/jpeg", q).split(",")[1];
   }
-  function readImage(file) {
+  function readImage(file, meal) {
     return new Promise(function (ok, no) {
       var url, img, timer;
       function photoError(message) { var e = new Error(message); e.photoMessage = true; return e; }
@@ -765,7 +775,8 @@
               }
               throw photoError("照片還是太大，請換一張照片");
             }
-            finish(null, { data: compress(1280, 1200000, 0.82), thumb: compress(360, 44000, 0.7) });
+            finish(null, meal ? { data: compress(1200, 333332, 0.78), thumb: compress(240, 26664, 0.68) } :
+              { data: compress(1280, 1200000, 0.82), thumb: compress(360, 44000, 0.7) });
           } catch (e) { finish(e); }
         };
         img.onerror = function () { finish(photoError("這個檔案打不開，請選一張照片")); };
@@ -827,6 +838,154 @@
       '<div class="cups">' + cups + '</div><div class="hint">每杯 ' + J.common.water.ml + ' 毫升</div></section>';
   }
 
+  function mealDraftKey(meal) { return JSON.stringify([S.cohort.id, S.date, meal]); }
+
+  function mealPhotoStatus(meal) { return mealPhotos.status(S.cohort.id, S.date, meal); }
+
+  function mealPhotoCount(date, journal, e) {
+    if (!mealPhotos || !e) return "";
+    var count = journal.meals.filter(function (m) {
+      return e.meals[m.k] && mealPhotos.status(S.cohort.id, date, m.k).photo;
+    }).length;
+    return count ? '<span class="chip">📷 ' + count + ' 張</span>' : "";
+  }
+
+  function photoStatusLine(state, meal) {
+    if (state.failed) return '<button type="button" class="link" data-act="retryMealPhoto" data-k="' + meal + '">照片尚未同步・重試</button>';
+    return state.unsynced ? '<small role="status">照片待同步</small>' : "";
+  }
+
+  function mealPhotoButton(m) {
+    if (!mealPhotos) return "";
+    var state = mealPhotoStatus(m.k);
+    if (!state.photo && !state.unsynced) return "";
+    return '<div>' + (state.photo ? '<button type="button" class="meal-thumb" data-act="viewMealPhoto" data-k="' + m.k +
+      '" data-meal-thumb="' + m.k + '" aria-label="放大' + esc(m.name) + '照片">照片</button>' : "") +
+      photoStatusLine(state, m.k) + '</div>';
+  }
+
+  function mealPhotoEditor(m) {
+    if (!mealPhotos) return "";
+    var draft = mealDrafts.get(mealDraftKey(m.k)), state = mealPhotoStatus(m.k);
+    var showPhoto = draft && !draft.loading && Object.prototype.hasOwnProperty.call(draft, "image") ? !!draft.image : state.photo;
+    var preview = showPhoto ? '<img class="meal-photo-preview" alt="' + esc(m.name) + '照片預覽"' +
+      (draft && draft.image ? ' src="' + FLJ.safePhoto("data:image/jpeg;base64," + draft.image.thumb) + '"' :
+      ' data-meal-thumb="' + m.k + '"') + '>' : "";
+    return '<div class="meal-photo-field" data-meal-photo-field="' + m.k + '"><b>照片（選填）</b><div>' + preview +
+      '<label class="btn ghost">' + (showPhoto ? "更換" : "＋ 加照片") +
+      '<input type="file" accept="image/*" data-meal-upload="' + m.k + '" aria-label="' + (showPhoto ? "更換" : "加入") + esc(m.name) + '照片"></label>' +
+      (showPhoto ? '<button type="button" class="btn ghost" data-act="removeMealPhoto" data-k="' + m.k + '">移除</button>' : "") +
+      '</div>' + (draft && draft.error ? '<small role="alert">' + esc(draft.error) + '</small>' : "") +
+      (draft && draft.loading ? '<small role="status">正在處理照片…</small>' : "") +
+      photoStatusLine(state, m.k) + '</div>';
+  }
+
+  function refreshMealPhotos(cid, date) {
+    if (!S.cohort || (cid && cid !== S.cohort.id)) return;
+    if (S.screen === "week") { render(); return; }
+    if (S.screen !== "day" || (date && date !== S.date)) return;
+    var form = app.querySelector("[data-form=meal]");
+    if (form) {
+      var m = S.journal.meals.find(function (meal) { return meal.k === S.editing; });
+      var field = form.querySelector("[data-meal-photo-field]");
+      if (field && m) field.outerHTML = mealPhotoEditor(m);
+      watchMealPhotos();
+    } else render();
+  }
+
+  function watchMealPhotos() {
+    if (mealObserver) { mealObserver.disconnect(); mealObserver = null; }
+    if (!mealPhotos || S.screen !== "day") return;
+    var cid = S.cohort.id, date = S.date, targets = Array.from(app.querySelectorAll("[data-meal-thumb]"));
+    if (!targets.length) return;
+    function loadTargets(nodes) {
+      var meals = nodes.map(function (node) { return node.dataset.mealThumb; });
+      mealPhotos.thumbnails(cid, date, meals).then(function (images) {
+        nodes.forEach(function (node) {
+          var src = images[node.dataset.mealThumb];
+          if (!src || !node.isConnected) return;
+          var img = node.tagName === "IMG" ? node : document.createElement("img");
+          img.alt = node.tagName === "IMG" ? node.alt : "";
+          img.src = src;
+          img.decoding = "async";
+          if (img !== node) node.replaceChildren(img); else node.hidden = false;
+        });
+      }).catch(function () {});
+    }
+    if (!("IntersectionObserver" in window)) return loadTargets(targets);
+    mealObserver = new IntersectionObserver(function (entries, observer) {
+      var visible = entries.filter(function (entry) { return entry.isIntersecting; }).map(function (entry) { return entry.target; });
+      visible.forEach(function (node) { observer.unobserve(node); });
+      if (visible.length) loadTargets(visible);
+    }, { rootMargin: "120px" });
+    targets.forEach(function (node) { mealObserver.observe(node); });
+  }
+
+  var photoProcessing = Promise.resolve();
+  function chooseMealPhoto(meal, file) {
+    var key = mealDraftKey(meal), draft = { loading: true };
+    mealDrafts.set(key, draft);
+    refreshMealPhotos();
+    photoProcessing = photoProcessing.then(function () { return readImage(file, true); }).then(function (image) {
+      if (mealDrafts.get(key) === draft) mealDrafts.set(key, { image: image });
+    }, function (error) {
+      if (mealDrafts.get(key) === draft) mealDrafts.set(key, { error: error.message });
+    }).then(function () {
+      if (mealDraftKey(meal) === key && S.editing === meal) refreshMealPhotos();
+    });
+  }
+
+  function commitMeal(meal, food, time, clear) {
+    var cid = S.cohort.id, date = S.date, key = mealDraftKey(meal), draft = mealDrafts.get(key);
+    var state = mealPhotos && mealPhotoStatus(meal);
+    var form = app.querySelector("[data-form=meal]"), field = form && form.querySelector("[name=food]");
+    if (!clear && draft && draft.loading) return;
+    if (!food && !clear && draft && draft.image && field) {
+      field.setCustomValidity("請先填寫吃了什麼");
+      field.reportValidity();
+      field.setCustomValidity("");
+      return;
+    }
+    var editPhoto = mealPhotos && (food ? draft && Object.prototype.hasOwnProperty.call(draft, "image") : state.photo || state.unsynced);
+    if (food) S.entry.meals[meal] = { food: food.slice(0, FLJ.LIMITS.food), time: time };
+    else delete S.entry.meals[meal];
+    delete S.forms.meals[meal];
+    mealDrafts.delete(key);
+    S.editing = null;
+    S.entry = FLJ.cleanEntry(S.entry, S.journal, TALLY);
+    changed();
+    render();
+    if (!editPhoto) return;
+    mealPhotos.change(cid, date, meal, food ? draft.image : null).then(function () {
+      refreshMealPhotos(cid, date);
+      mealPhotos.sync();
+    }).catch(function () {
+      if (S.cohort.id !== cid || S.date !== date) return;
+      S.syncNotice = "餐點文字已保存，照片無法儲存在手機，請重新選一張";
+      clearTimeout(noticeTimer);
+      noticeTimer = setTimeout(function () { S.syncNotice = ""; setStatus(); }, 6000);
+      setStatus();
+    });
+  }
+
+  function showMealPhoto(meal) {
+    var m = S.journal.meals.find(function (x) { return x.k === meal; });
+    var dialog = document.createElement("dialog");
+    dialog.className = "meal-photo-dialog";
+    dialog.setAttribute("aria-label", m.name + "照片");
+    dialog.innerHTML = '<header><b>' + esc(m.name) + '照片</b><button type="button" class="btn ghost">關閉</button></header><p role="status">載入中…</p>';
+    dialog.querySelector("button").addEventListener("click", function () { dialog.close(); });
+    dialog.addEventListener("close", function () { dialog.remove(); });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    mealPhotos.full(S.cohort.id, S.date, meal).then(function (src) {
+      var img = document.createElement("img");
+      img.alt = m.name + "照片";
+      img.src = src;
+      dialog.querySelector("p").replaceWith(img);
+    }).catch(function () { dialog.querySelector("p").textContent = "照片暫時打不開，請關閉後再試"; });
+  }
+
   function cMeals(j, e, isToday) {
     return daySectionOpen("meals", "meals") +
       '<div class="fox-heading meal-heading" id="meal-heading">' + dayHeading("meals", "餐點記錄") + fox("write") + '</div>' + j.meals.map(function (m) {
@@ -839,6 +998,7 @@
           '<label class="field inline meal-food"><span>吃了什麼</span><textarea name="food" rows="2" maxlength="' + FLJ.LIMITS.food + '">' + esc(x ? x.food : "") + '</textarea></label>' +
           '<label class="field inline"><span>時間</span><input name="time" type="time" value="' + esc(t) + '"></label>' +
           '<div class="tip">建議　' + esc(tip) + '</div>' +
+          mealPhotoEditor(m) +
           '<div class="actions">' + (done ? '<button type="button" class="btn ghost" data-act="clearMeal" data-k="' + m.k + '">清除</button>' : "") +
           '<button type="button" class="btn ghost" data-act="cancel">取消</button><button type="submit" class="btn">儲存</button></div></form>';
       }
@@ -846,9 +1006,10 @@
         '<div class="row-head"><h2>' + esc(m.name) + '</h2><span class="hint">' + esc(done ? x.time : when) + '</span></div>' +
         (done ? '<div class="food">' + esc(x.food) + '</div>' : "") +
         '<div class="tip">建議　' + esc(tip) + '</div></div>' +
+        '<div class="meal-side">' + (done ? mealPhotoButton(m) : (mealPhotos ? photoStatusLine(mealPhotoStatus(m.k), m.k) : "")) +
         (done ? '<button class="link" data-act="edit" data-k="' + m.k + '" aria-label="修改' + esc(m.name) + '">修改</button>'
           : '<button class="round on" data-act="edit" data-k="' + m.k + '" aria-label="寫下' + esc(m.name) + '吃了什麼">' + PLUS + '</button>') +
-        '</div>';
+        '</div></div>';
     }).join("") + '</section>';
   }
 
@@ -933,8 +1094,11 @@
       case "lemon": e.lemon = !e.lemon; break;
       case "water": var n = Number(b.getAttribute("data-n")); e.water = e.water === n ? n - 1 : n; break;
       case "edit": S.editing = k; S.exForm = null; render("[data-form=meal] [name=food]"); return;
-      case "cancel": S.editing = null; render(); return;
-      case "clearMeal": delete S.forms.meals[k]; delete e.meals[k]; S.editing = null; break;
+      case "cancel": mealDrafts.delete(mealDraftKey(S.editing)); S.editing = null; render(); return;
+      case "removeMealPhoto": mealDrafts.set(mealDraftKey(k), { image: null }); refreshMealPhotos(); return;
+      case "viewMealPhoto": return showMealPhoto(k);
+      case "retryMealPhoto": return mealPhotos.sync(true);
+      case "clearMeal": return commitMeal(k, "", "", true);
       case "inc": e.tally[k] = Math.min(FLJ.LIMITS.tally, (e.tally[k] || 0) + 1); break;
       case "dec": e.tally[k] = Math.max(0, (e.tally[k] || 0) - 1); if (!e.tally[k]) delete e.tally[k]; break;
       case "mood": var v = b.getAttribute("data-v"); e.mood.pick = e.mood.pick === v ? "" : v; break;
@@ -978,6 +1142,8 @@
     formInput(ev);
     var up = ev.target.getAttribute("data-up");
     if (up && ev.target.files && ev.target.files[0]) return uploadPhoto(up, ev.target.files[0]);
+    var meal = ev.target.getAttribute("data-meal-upload");
+    if (meal && ev.target.files && ev.target.files[0]) return chooseMealPhoto(meal, ev.target.files[0]);
     if (ev.target.id === "extraWeek" && ev.target.value !== "") { S.extraWeeks.push(Number(ev.target.value)); render(); return; }
     var f = ev.target.getAttribute("data-field");
     if (f === "sleep.bed" || f === "sleep.wake") render(); // 更新「睡了幾小時」
@@ -990,9 +1156,7 @@
     if (kind === "measure") return saveMeasure(false);
     if (kind === "meal") {
       var k = form.getAttribute("data-k"), food = String(fd.get("food") || "").trim();
-      if (food) S.entry.meals[k] = { food: food.slice(0, FLJ.LIMITS.food), time: String(fd.get("time") || "") };
-      else delete S.entry.meals[k];
-      delete S.forms.meals[k]; S.editing = null;
+      return commitMeal(k, food, String(fd.get("time") || ""));
     }
     if (kind === "ex") {
       var item = String(fd.get("item") || "").trim(), min = Number(fd.get("min") || 0);
@@ -1039,6 +1203,7 @@
   document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") flush(); });
 
   window.addEventListener("online", retry);
+  window.addEventListener("online", function () { if (mealPhotos) mealPhotos.sync(true); });
   window.addEventListener("pagehide", window.FLJ_PERSIST);
   start();
 })();
