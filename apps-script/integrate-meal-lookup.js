@@ -1,10 +1,16 @@
 /* Apply the optimized large-photo lookup to the existing Apps Script main source. */
 function integrateMealLookup(source, helpers) {
   var updated = source.replace(/\r\n/g, "\n");
-  if (updated.includes("function mealLookup_(")) return updated;
   function replace(from, to) {
     if (updated.split(from).length !== 2) throw new Error("Expected one Apps Script hook: " + from);
     updated = updated.replace(from, function () { return to; });
+  }
+  var handler = "function getMealPhoto_(req, who) {\n  var photo = mealLookup_(req, who), file = DriveApp.getFileById(photo.fileId);\n  return { photoId: photo.photoId, data: Utilities.base64Encode(file.getBlob().getBytes()) };\n}";
+  if (updated.includes("function mealLookup_(")) {
+    if (updated.includes(handler)) return updated;
+    replace("function getMealPhoto_(req, who) {\n  var file = DriveApp.getFileById(mealLookup_(req, who));\n  return { data: Utilities.base64Encode(file.getBlob().getBytes()) };\n}", handler);
+    replace("  return photo.file;", "  return { fileId: photo.file, photoId: photo.id };");
+    return updated;
   }
   replace('function sheet_(k) {\n  var sh = ss_().getSheetByName(SHEET[k].name);',
     'function sheet_(k, book) {\n  var sh = (book || ss_()).getSheetByName(SHEET[k].name);');
@@ -15,9 +21,7 @@ function integrateMealLookup(source, helpers) {
   if (begin < 0 || end <= begin) throw new Error('Missing large-photo handler');
   var prior = updated.slice(begin, end + 2);
   if (!prior.includes('mealPhotoFind_(day)') || !prior.includes('DriveApp.getFileById(photo.file)')) throw new Error('Unexpected large-photo handler');
-  replace(prior, 'function getMealPhoto_(req, who) {\n' +
-    '  var file = DriveApp.getFileById(mealLookup_(req, who));\n' +
-    '  return { data: Utilities.base64Encode(file.getBlob().getBytes()) };\n}');
+  replace(prior, handler);
   return updated.trimEnd() + "\n\n" + helpers.trim() + "\n";
 }
 

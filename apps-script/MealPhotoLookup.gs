@@ -38,7 +38,7 @@ function mealLookup_(req, who) {
   if (cache && positions.some(function (index, i) { return index !== hints[i]; })) {
     try { cache.put(cacheKey, JSON.stringify(positions), 600); } catch (error) {}
   }
-  return photo.file;
+  return { fileId: photo.file, photoId: photo.id };
 }
 
 function mealLookupRow_(sh, index, width, match, exactKey) {
