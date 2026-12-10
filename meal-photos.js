@@ -15,8 +15,8 @@
     return db;
   }
 
-  function store(name, mode, operation) {
-    return open().then(function (database) {
+  function store(name, mode, operation, openDb) {
+    return (openDb || open)().then(function (database) {
       return new Promise(function (resolve, reject) {
         var tx = database.transaction(name, mode);
         var req = operation(tx.objectStore(name));
@@ -24,6 +24,47 @@
         tx.onabort = function () { reject(tx.error); };
       });
     });
+  }
+
+  var thumbnailDb;
+  var THUMB_LIMIT = 96, THUMB_MAX_AGE = 7 * 86400000;
+  function openThumbnailCache() {
+    if (!thumbnailDb) thumbnailDb = new Promise(function (resolve, reject) {
+      var req = indexedDB.open("flj-meal-thumbnails-v1", 1);
+      req.onupgradeneeded = function () {
+        req.result.createObjectStore("thumbs").createIndex("created", "created");
+      };
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { reject(req.error); };
+    }).catch(function (error) { thumbnailDb = null; throw error; });
+    return thumbnailDb;
+  }
+
+  function cacheThumbnails(entries) {
+    if (!entries.length) return;
+    return store("thumbs", "readwrite", function (s) {
+      var created = Date.now();
+      entries.forEach(function (item) {
+        s.put({ id: item.id, data: item.data, created: created }, item.key);
+      });
+      var count = s.count(), index = s.index("created");
+      count.onsuccess = function () {
+        var excess = count.result - THUMB_LIMIT, scan = index.openKeyCursor();
+        scan.onsuccess = function () {
+          var cursor = scan.result;
+          if (!cursor || (excess <= 0 && cursor.key >= created - THUMB_MAX_AGE)) return;
+          s.delete(cursor.primaryKey);
+          excess--;
+          cursor.continue();
+        };
+      };
+    }, openThumbnailCache).catch(function () {});
+  }
+
+  function readCachedThumb(k, id) {
+    return store("thumbs", "readonly", function (s) { return s.get(k); }, openThumbnailCache).then(function (item) {
+      return item && item.id === id && item.created >= Date.now() - THUMB_MAX_AGE ? photoUrl(item.data) : "";
+    }).catch(function () { return ""; });
   }
 
   function photoUrl(data) {
@@ -50,6 +91,7 @@
       if (api.demo) return;
       meals.forEach(function (meal) {
         var k = key(cid, date, meal.k), id = ids && ids[meal.k];
+        if (id !== saved.get(k)) thumbs.delete(k);
         if (id) saved.set(k, id); else saved.delete(k);
       });
     }
@@ -137,27 +179,41 @@
       return item && item.image ? photoUrl(item.image[size]) : "";
     }
 
-    async function thumbnails(cid, date, meals) {
-      var out = {}, missing = [];
+    async function thumbnails(cid, date, meals, show) {
+      var ready = {}, missing = [];
       await Promise.all(meals.map(async function (meal) {
-        var k = key(cid, date, meal);
-        if (thumbs.has(k)) { out[meal] = thumbs.get(k); return; }
+        var k = key(cid, date, meal), id = saved.get(k);
+        if (thumbs.has(k)) { ready[meal] = thumbs.get(k); return; }
         var local = await localImage(k, "thumb").catch(function () { return ""; });
-        if (local) out[meal] = local;
-        else if (saved.has(k) && !api.demo) missing.push(meal);
+        if (!local && id && !api.demo && !pending.has(k)) local = await readCachedThumb(k, id);
+        if (local && id === saved.get(k)) {
+          ready[meal] = local;
+          remember(k, local);
+        } else if (id && !api.demo && !pending.has(k)) missing.push(meal);
       }));
-      if (missing.length) {
-        var r = await api.call("getMealPhotoThumbs", { cohortId: cid, date: date, meals: missing });
-        missing.forEach(function (meal) {
-          var data = r.thumbs && r.thumbs[meal];
-          if (data) out[meal] = photoUrl(data);
-        });
-      }
-      Object.keys(out).forEach(function (meal) {
-        thumbs.set(key(cid, date, meal), out[meal]);
-        if (thumbs.size > 36) thumbs.delete(thumbs.keys().next().value);
+      if (Object.keys(ready).length) show(ready);
+      if (!missing.length) return;
+
+      var response = await api.call("getMealPhotoThumbs", { cohortId: cid, date: date, meals: missing });
+      var fetched = {}, cacheable = [];
+      missing.forEach(function (meal) {
+        var k = key(cid, date, meal), id = response.photoIds && response.photoIds[meal];
+        var data = response.thumbs && response.thumbs[meal];
+        if (!data || pending.has(k) || (id && id !== saved.get(k))) return;
+        var url = photoUrl(data);
+        fetched[meal] = url;
+        if (id) {
+          remember(k, url);
+          cacheable.push({ key: k, id: id, data: data });
+        }
       });
-      return out;
+      show(fetched);
+      await cacheThumbnails(cacheable);
+    }
+
+    function remember(k, url) {
+      thumbs.set(k, url);
+      if (thumbs.size > 36) thumbs.delete(thumbs.keys().next().value);
     }
 
     async function full(cid, date, meal) {

@@ -919,7 +919,7 @@
     if (!targets.length) return;
     function loadTargets(nodes) {
       var meals = nodes.map(function (node) { return node.dataset.mealThumb; });
-      mealPhotos.thumbnails(cid, date, meals).then(function (images) {
+      mealPhotos.thumbnails(cid, date, meals, function (images) {
         nodes.forEach(function (node) {
           var src = images[node.dataset.mealThumb];
           if (!src || !node.isConnected) return;

@@ -106,14 +106,16 @@ function getMealPhotoThumbs_(req, who) {
     fail_("bad_input", "請選擇要看的餐別");
   }
   var slots = req.meals.map(function (meal) { return mealPhotoSlot_(day, meal); });
-  var hit = mealPhotoFind_(day), thumbs = {};
-  if (!hit || !Object.keys(hit.meta).length) return { thumbs: thumbs };
+  var hit = mealPhotoFind_(day), thumbs = {}, photoIds = {};
+  if (!hit || !Object.keys(hit.meta).length) return { thumbs: thumbs, photoIds: photoIds };
   var cells = mealPhotoRow_(hit.sh, hit.row).getValues()[0];
   var photos = parse_(cells[0]) || {}, meals = (hit.entry && hit.entry.meals) || {};
   req.meals.forEach(function (meal, i) {
-    if (photos[meal] && photos[meal].id && meals[meal] && meals[meal].food && cells[slots[i]]) thumbs[meal] = cells[slots[i]];
+    if (!photos[meal] || !photos[meal].id || !meals[meal] || !meals[meal].food || !cells[slots[i]]) return;
+    thumbs[meal] = cells[slots[i]];
+    photoIds[meal] = photos[meal].id;
   });
-  return { thumbs: thumbs };
+  return { thumbs: thumbs, photoIds: photoIds };
 }
 
 function getMealPhoto_(req, who) {
