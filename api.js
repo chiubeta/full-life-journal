@@ -32,6 +32,11 @@
     }
     return {
       demo: false,
+      cacheOwner: function () {
+        if (!liff.isLoggedIn() || expired()) return "";
+        var decoded = liff.getDecodedIDToken();
+        return typeof decoded.sub === "string" ? decoded.sub : "";
+      },
       init: function () {
         return liff.init({ liffId: cfg.liffId }).then(function () {
           if (!liff.isLoggedIn()) { liff.login({ redirectUri: cleanUrl() }); return new Promise(function () {}); }
@@ -264,6 +269,7 @@
     };
     return {
       demo: true,
+      cacheOwner: function () { return "Udemo-me"; },
       init: function () { return Promise.resolve(); },
       call: function (action, payload) {
         return new Promise(function (ok, no) {

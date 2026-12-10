@@ -37,7 +37,10 @@
     var key = recordKey(S.cohort.id, "day", S.date), r = dayRecord();
     if (send || r.pending) r.entry = clone(S.entry); else delete r.entry;
     r.forms = S.forms || { meals: {} };
-    if (send) { r.version = Math.max(Date.now(), (r.version || 0) + 1); r.pending = true; pending[key] = r; }
+    if (send) {
+      if (!r.pending && S.dayBase) r.base = clone(S.dayBase);
+      r.version = Math.max(Date.now(), (r.version || 0) + 1); r.pending = true; pending[key] = r;
+    }
     writeRecord(key, r); setStatus();
   }
   window.FLJ_PERSIST = function () { if (dirty) persistDay(true); else persistDay(false); readDraft(); };
@@ -65,17 +68,125 @@
   }
 
   /* ---------- 啟動 ---------- */
+  var STARTUP_CACHE = "flj-journal-cache-v1|", startupCache, startupRequest, startupWanted;
+  function cacheKey(id) { return STARTUP_CACHE + (API.demo ? "demo|" : "line|") + encodeURIComponent(id); }
+
+  function routeCohort(b, wanted) {
+    var joined = b.enrollments || [], target = b.cohort || null;
+    if (target) return joined.find(function (c) { return c.id === target.id; }) || null;
+    return joined.find(function (c) { return c.id === wanted; }) ||
+      joined.slice().sort(function (a, z) { return a.week0 < z.week0 ? 1 : -1; })[0] || null;
+  }
+
+  function setOwner(id) {
+    if (id === owner) return;
+    owner = id || ""; records = {}; pending = {}; mealPhotos = null;
+    if (owner) restoreRecords();
+  }
+
+  function saveStartupCache() {
+    if (startupCache && owner === startupCache.sub) lsSet(cacheKey(owner), JSON.stringify(startupCache));
+  }
+
+  function rememberStartup(b, wanted) {
+    var c = routeCohort(b, wanted);
+    if (!b.sub || !b.profile || !c || !b.week || b.week.cohortId !== c.id) {
+      startupCache = null;
+      try { if (owner) localStorage.removeItem(cacheKey(owner)); } catch (e) {}
+      return;
+    }
+    startupCache = {
+      sub: b.sub, profile: true, today: b.today, cohort: c, enrollments: [c],
+      mealPhotos: b.mealPhotos === true, isCoach: b.isCoach === true, week: clone(b.week), updated: Date.now()
+    };
+    saveStartupCache();
+  }
+
+  function itemInStartup(cid, date) {
+    return startupCache && startupCache.week.cohortId === cid && startupCache.week.days.find(function (x) { return x.date === date; });
+  }
+
+  function loadStartupCache(id, wanted) {
+    if (!id) return null;
+    try {
+      var b = JSON.parse(lsGet(cacheKey(id)));
+      if (!b || b.sub !== id || Date.now() - b.updated > RETAIN || !b.cohort || !b.week ||
+          b.week.cohortId !== b.cohort.id || (wanted && b.cohort.id !== wanted)) return null;
+      var today = API.demo ? FLJ.todayStr() : new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Taipei" }).format();
+      var end = FLJ.courseEnd(b.cohort), date = today < end ? today : end;
+      if (!b.week.days.some(function (x) { return x.date === date; })) {
+        var prior = b.week.days.filter(function (x) { return x.date < date; }).map(function (x) { return x.date; }).sort().pop();
+        if (!prior) return null;
+        b.cachedDate = prior;
+      }
+      b.today = today;
+      return b;
+    } catch (e) { return null; }
+  }
+
   function start() {
     API.init().then(function () {
       var qs = new URLSearchParams(location.search);
-      var c = qs.get("c") || lsGet("flj-cohort") || (API.demo ? "demo" : "");
-      return API.call("bootstrap", { cohortId: c }).then(function (b) { route(b, c); });
+      startupWanted = qs.get("c") || lsGet("flj-cohort") || (API.demo ? "demo" : "");
+      var id = API.cacheOwner(), cached = loadStartupCache(id, startupWanted);
+      if (cached) {
+        setOwner(id);
+        startupCache = clone(cached);
+        S.cachedStartup = true;
+        route(cached, startupWanted);
+      }
+      refreshStartup();
     }).catch(showError);
+  }
+
+  function refreshStartup() {
+    if (startupRequest) return;
+    S.startupError = ""; setStatus();
+    startupRequest = API.call("bootstrap", { cohortId: startupWanted }).then(function (b) {
+      var current = S.cohort, c = routeCohort(b, startupWanted);
+      var wasCached = S.cachedStartup && b.sub === owner;
+      setOwner(b.sub || (API.demo ? "Udemo-me" : ""));
+      rememberStartup(b, startupWanted);
+      S.cachedStartup = false;
+      if (wasCached && current && c && c.id === current.id && b.profile && b.week &&
+          current.week0 === c.week0 && JSON.stringify(current.schedule) === JSON.stringify(c.schedule) && S.today === b.today) {
+        var canReadPhotos = S.boot.mealPhotos === true, previewDate = S.boot.cachedDate;
+        S.boot = b; S.cohort = c;
+        if (canReadPhotos !== (b.mealPhotos === true)) ensureMealPhotos();
+        if (b.week.cohortId === c.id && !S.freshWeeks[b.week.week]) absorbWeek(b.week, true);
+        if (S.screen === "day" && S.date && S.loaded[wkOf(S.date)]) {
+          var active = document.activeElement;
+          if (previewDate === S.date && S.date !== S.maxDate && S.loaded[wkOf(S.maxDate)] &&
+              !S.editing && !S.exForm && !pending[recordKey(c.id, "day", S.date)] &&
+              !(app.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) && !document.querySelector("dialog[open]")) {
+            showDay(S.maxDate);
+          } else {
+            setDayEntry(S.date);
+            paintRefreshedDay();
+          }
+        } else if (S.screen === "week" || S.screen === "review") render();
+        drain(); setStatus();
+        return;
+      }
+      if (current) { S.date = null; S.entry = null; dirty = false; }
+      route(b, startupWanted);
+      drain(); setStatus();
+    }).catch(function (error) {
+      if (S.cachedStartup && error && error.code === "network") {
+        S.startupError = "已顯示本機日誌，重新連線後可更新"; setStatus(); return;
+      }
+      if (S.cachedStartup) {
+        S.cachedStartup = false;
+        try { localStorage.removeItem(cacheKey(owner)); } catch (e) {}
+        startupCache = null; S.date = null; S.entry = null; dirty = false;
+      }
+      showError(error);
+    }).finally(function () { startupRequest = null; });
   }
 
   function route(b, wanted) {
     S.boot = b; S.today = b.today;
-    if (!owner) { owner = b.sub || (API.demo ? "Udemo-me" : ""); if (owner) restoreRecords(); }
+    setOwner(b.sub || (API.demo ? "Udemo-me" : ""));
     var joined = b.enrollments || [];
     var target = b.cohort || null;
     if (target && !joined.some(function (x) { return x.id === target.id; })) {
@@ -83,21 +194,25 @@
       return go(b.profile ? "join" : "profile");
     }
     if (!b.profile) return go("profile");
-    var c = target || joined.filter(function (x) { return x.id === wanted; })[0] ||
-      joined.slice().sort(function (a, z) { return a.week0 < z.week0 ? 1 : -1; })[0];
+    var c = routeCohort(b, wanted);
     if (!c) return go(wanted && !target ? "badlink" : "nocohort");
     openCohort(c);
   }
 
-  function openCohort(c) {
-    S.cohort = c; lsSet("flj-cohort", c.id);
-    if (!mealPhotos && owner && (API.demo || S.boot.mealPhotos === true)) {
+  function ensureMealPhotos() {
+    if (!API.demo && S.boot.mealPhotos !== true) { mealPhotos = null; return; }
+    if (!mealPhotos && owner) {
       mealPhotos = FLJ_MEAL_PHOTOS.create(API, owner, function (cid, date) {
         return !!pending[recordKey(cid, "day", date)];
       }, refreshMealPhotos);
       mealPhotos.init().then(function () { refreshMealPhotos(); mealPhotos.sync(); }).catch(function () {});
     }
-    S.cache = {}; S.loaded = {}; S.prevBefore = {};
+  }
+
+  function openCohort(c) {
+    S.cohort = c; lsSet("flj-cohort", c.id);
+    ensureMealPhotos();
+    S.cache = {}; S.loaded = {}; S.freshWeeks = {}; S.prevBefore = {};
     S.mDraft = null;
     S.allLoaded = false; S.body = {}; S.full = {}; S.extraWeeks = []; S.viewer = null; S.uploading = {};
     var last = FLJ.courseEnd(c);
@@ -105,7 +220,7 @@
     if (S.today < c.week0) return go("before");
     // 啟動時後端已經順便帶回這一週，不用再問一次
     if (S.boot.week && S.boot.week.cohortId === c.id) { absorbWeek(S.boot.week); S.boot.week = null; }
-    loadDay(S.maxDate);
+    loadDay((S.cachedStartup && S.boot.cachedDate) || S.maxDate);
     drain();
   }
 
@@ -121,38 +236,75 @@
   function wkOf(date) { return FLJ.weekOf(FLJ.dayIndex(S.cohort.week0, date)); }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
 
-  function absorbWeek(r) {
+  // Compare the saved draft with its starting value before applying changes onto server data.
+  function rebaseEntry(base, draft, remote) {
+    if (JSON.stringify(base) === JSON.stringify(draft)) return remote;
+    if (!base || !draft || typeof base !== "object" || typeof draft !== "object" ||
+        Array.isArray(base) || Array.isArray(draft)) return draft;
+    var result = {}, newer = remote && typeof remote === "object" && !Array.isArray(remote) ? remote : {};
+    new Set(Object.keys(base).concat(Object.keys(draft), Object.keys(newer))).forEach(function (k) {
+      var value = rebaseEntry(base[k], draft[k], newer[k]);
+      if (value !== undefined) result[k] = value;
+    });
+    return result;
+  }
+
+  function absorbWeek(r, rebase) {
     (r.days || []).forEach(function (x) {
-      var local = records[recordKey(S.cohort.id, "day", x.date)];
+      var key = recordKey(S.cohort.id, "day", x.date), local = records[key];
+      var journal = FLJ.journalFor(J.journals, wkOf(x.date), S.cohort.schedule);
+      if (rebase && local && local.pending && local.base && journal) {
+        var fresh = FLJ.cleanEntry(x.entry || FLJ.emptyEntry(), journal, TALLY);
+        local.entry = FLJ.cleanEntry(rebaseEntry(local.base, local.entry, fresh), journal, TALLY);
+        local.base = fresh;
+        writeRecord(key, local);
+      }
       S.cache[x.date] = local && local.entry ? clone(local.entry) : x.entry;
-      if (mealPhotos) mealPhotos.absorb(S.cohort.id, x.date, FLJ.journalFor(J.journals, wkOf(x.date), S.cohort.schedule).meals, x.mealPhotos);
+      if (mealPhotos && journal) mealPhotos.absorb(S.cohort.id, x.date, journal.meals, x.mealPhotos);
     });
     S.loaded[r.week] = true;
+    if (!S.cachedStartup || rebase) S.freshWeeks[r.week] = true;
     S.prevBefore[r.week] = r.prevSleep || null;
   }
 
   function fetchWeek(w) {
-    return API.call("getWeek", { cohortId: S.cohort.id, week: w }).then(absorbWeek);
+    var cid = S.cohort.id;
+    return API.call("getWeek", { cohortId: cid, week: w }).then(function (r) {
+      if (!S.cohort || S.cohort.id !== cid) return false;
+      absorbWeek(r); S.freshWeeks[w] = true; return true;
+    });
   }
 
   function loadDay(date) {
     flush(); // 在背景存前一天，不用等
     if (S.loaded[wkOf(date)]) return showDay(date);
     S.screen = "loading"; render();
-    fetchWeek(wkOf(date)).then(function () { showDay(date); }).catch(showError);
+    fetchWeek(wkOf(date)).then(function (ok) { if (ok) showDay(date); }).catch(showError);
   }
 
-  function showDay(date) {
+  function setDayEntry(date) {
     var saved = S.cache[date];
-    S.date = date;
     S.journal = FLJ.journalFor(J.journals, wkOf(date), S.cohort.schedule);
     var local = records[recordKey(S.cohort.id, "day", date)];
     S.entry = FLJ.cleanEntry(local && local.entry ? clone(local.entry) : saved || FLJ.emptyEntry(), S.journal, TALLY);
-    S.forms = local && local.forms ? local.forms : { meals: {} };
-    S.forms.meals = S.forms.meals || {};
     if (local && local.entry) S.cache[date] = clone(S.entry);
     var prev = saved || (local && local.entry) ? null : prevSleepFor(date);
     if (prev) S.entry.sleep = { bed: prev.bed, wake: prev.wake };
+    S.dayBase = local && local.pending ? local.base || null : clone(S.entry);
+  }
+
+  function paintRefreshedDay() {
+    var focus = document.activeElement;
+    S.repaintDay = app.contains(focus) && /^(INPUT|TEXTAREA|SELECT)$/.test(focus.tagName);
+    if (!S.repaintDay) render();
+  }
+
+  function showDay(date) {
+    S.date = date; S.repaintDay = false;
+    setDayEntry(date);
+    var local = records[recordKey(S.cohort.id, "day", date)];
+    S.forms = local && local.forms ? local.forms : { meals: {} };
+    S.forms.meals = S.forms.meals || {};
     S.editing = Object.keys(S.forms.meals)[0] || null; S.exForm = S.forms.ex || null;
     go("day");
     window.scrollTo(0, 0);
@@ -185,7 +337,7 @@
     return drain();
   }
   function drain() {
-    if (draining || !owner || navigator.onLine === false) return queue;
+    if (draining || !owner || S.cachedStartup || navigator.onLine === false) return queue;
     var keys = Object.keys(pending);
     if (!keys.length) { if (mealPhotos) mealPhotos.sync(); return queue; }
     clearTimeout(retryTimer);
@@ -199,8 +351,27 @@
         return API.call("saveDay", { cohortId: r.cid, date: r.date, entry: entry, version: version }).then(function (result) {
           var current = pending[key];
           if (current && current.version === version) {
-            delete pending[key]; current.pending = false; delete current.entry;
+            if (result.stale && result.entry && result.version > version) {
+              var based = current.base && rebaseEntry(current.base, entry, result.entry);
+              if (!based) {
+                S.syncError = "雲端有較新的日誌，本機修改已保留，請重新開啟後確認";
+                setStatus(); return;
+              }
+              if (JSON.stringify(based) !== JSON.stringify(result.entry)) {
+                current.entry = based; current.base = clone(result.entry); current.version = result.version + 1;
+                writeRecord(key, current);
+                if (S.cohort && S.cohort.id === r.cid) {
+                  S.cache[r.date] = clone(based);
+                  if (S.screen === "day" && S.date === r.date && !dirty) { setDayEntry(S.date); paintRefreshedDay(); }
+                }
+                return;
+              }
+            }
+            delete pending[key]; current.pending = false; delete current.entry; delete current.base;
             writeRecord(key, current);
+            var cached = itemInStartup(r.cid, r.date), serverEntry = result.entry || entry;
+            if (cached) { cached.entry = clone(serverEntry); saveStartupCache(); }
+            if (S.cohort && S.cohort.id === r.cid && S.date === r.date) S.dayBase = clone(serverEntry);
             if (result.stale && S.cohort && S.cohort.id === r.cid) {
               S.cache[r.date] = result.entry;
               if (S.date === r.date && !dirty) { S.entry = FLJ.cleanEntry(result.entry, S.journal, TALLY); render(); }
@@ -226,7 +397,10 @@
     var started = {}; keys.forEach(function (key) { started[key] = pending[key].version; });
     return queue;
   }
-  function retry() { flush(); }
+  function retry() {
+    if (S.cachedStartup && !startupRequest) refreshStartup();
+    flush();
+  }
   function retryMealPhotos() {
     if (mealPhotos) mealPhotos.sync(true);
     setStatus();
@@ -246,11 +420,12 @@
     }
     var syncError = (hasPending && S.syncError) || (photoSync && photoSync.failed && "餐照尚未同步，請重試");
     var working = hasPending || photoPending;
-    bar.hidden = !working && !storageWarn && !S.syncNotice;
+    var startup = S.cachedStartup && (S.startupError || "已顯示本機日誌，背景更新中");
+    bar.hidden = !working && !startup && !storageWarn && !S.syncNotice;
     var progress = navigator.onLine === false ? "等待網路，可繼續填寫" : "同步中，可繼續填寫";
-    var text = storageWarn || syncError || (working ? progress : S.syncNotice || "");
+    var text = storageWarn || syncError || (S.cachedStartup && S.startupError) || (working ? progress : startup || S.syncNotice || "");
     if (bar.firstChild.textContent !== text) bar.firstChild.textContent = text;
-    bar.lastChild.hidden = !syncError;
+    bar.lastChild.hidden = !syncError && !(S.cachedStartup && S.startupError);
     document.body.classList.toggle("has-pending", !bar.hidden);
   }
 
@@ -399,7 +574,7 @@
     S.week = w;
     if (S.loaded[w]) { go("week"); window.scrollTo(0, 0); return; }
     S.screen = "loading"; render();
-    fetchWeek(w).then(function () { go("week"); window.scrollTo(0, 0); }).catch(showError);
+    fetchWeek(w).then(function (ok) { if (ok) { go("week"); window.scrollTo(0, 0); } }).catch(showError);
   }
 
   function vWeek() {
@@ -899,6 +1074,14 @@
   }
 
   function refreshMealPhotos(cid, date) {
+    var cached = itemInStartup(cid, date);
+    if (cached && mealPhotos && S.cohort && S.cohort.id === cid) {
+      var j = FLJ.journalFor(J.journals, wkOf(date), S.cohort.schedule), ids = {};
+      if (j && !API.demo) {
+        j.meals.forEach(function (m) { var id = mealPhotos.status(cid, date, m.k).savedId; if (id) ids[m.k] = id; });
+        if (JSON.stringify(cached.mealPhotos || {}) !== JSON.stringify(ids)) { cached.mealPhotos = ids; saveStartupCache(); }
+      }
+    }
     setStatus();
     if (!S.cohort || (cid && cid !== S.cohort.id)) return;
     if (S.screen === "week") { render(); return; }
@@ -1224,6 +1407,10 @@
       openCohort(cohort);
     }).catch(showError);
   }
+
+  app.addEventListener("focusout", function () {
+    if (S.repaintDay) setTimeout(function () { if (S.screen === "day" && S.repaintDay) paintRefreshedDay(); }, 0);
+  });
 
   document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && S.viewer) { S.viewer = null; render(); } });
 

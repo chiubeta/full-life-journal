@@ -118,6 +118,7 @@
       var k = key(cid, date, meal), item = pending.get(k);
       return {
         photo: item && item !== true ? !!item.id : saved.has(k),
+        savedId: saved.get(k),
         unsynced: !!item,
         failed: failed.has(k)
       };
