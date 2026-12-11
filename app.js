@@ -5,7 +5,7 @@
   var loadingMarkup = app.innerHTML;
   var TALLY = J.common.tally;
   var S = { screen: "loading" };
-  var mealPhotos, mealDrafts = new Map(), mealObserver;
+  var mealPhotos, mealDrafts = new Map(), mealObserver, mealPhotoInput, mealPhotoPick;
   var saveTimer = null, retryTimer = null, noticeTimer = null, queue = Promise.resolve(), dirty = false;
   var pending = {}, records = {}, owner = "", draining = false, storageWarn = "";
   var STORE = "flj-draft-v2|", RETAIN = 14 * 86400000;
@@ -81,6 +81,7 @@
   function setOwner(id) {
     if (id === owner) return;
     owner = id || ""; records = {}; pending = {}; mealPhotos = null;
+    mealPhotoPick = null; mealDrafts.clear();
     if (owner) restoreRecords();
   }
 
@@ -1065,8 +1066,8 @@
     var control = showPhoto
       ? '<button type="button" class="meal-photo-remove" data-act="removeMealPhoto" data-k="' + m.k + '" aria-label="移除' + esc(m.name) + '照片">' +
         '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5"/></svg></button>'
-      : (draft && draft.loading ? "" : '<label class="btn ghost">＋ 加照片' +
-        '<input type="file" accept="image/*" data-meal-upload="' + m.k + '" aria-label="加入' + esc(m.name) + '照片"></label>');
+      : (draft && draft.loading ? "" : '<button type="button" class="btn ghost" data-act="pickMealPhoto" data-k="' + m.k +
+        '" data-camera>拍照</button><button type="button" class="btn ghost" data-act="pickMealPhoto" data-k="' + m.k + '">選照片</button>');
     return '<div class="meal-photo-field" data-meal-photo-field="' + m.k + '"><b>照片（選填）</b><div>' + preview + control +
       '</div>' + (draft && draft.error ? '<small role="alert">' + esc(draft.error) + '</small>' : "") +
       (draft && draft.loading ? '<small role="status">正在處理照片…</small>' : "") +
@@ -1124,17 +1125,41 @@
   }
 
   var photoProcessing = Promise.resolve();
-  function chooseMealPhoto(meal, file) {
-    var key = mealDraftKey(meal), draft = { loading: true };
+  function openMealPhotoPicker(meal, camera) {
+    if (!mealPhotos || S.editing !== meal) return;
+    if (!mealPhotoInput) {
+      // 系統相機可能在日誌重繪後才交回照片，因此選檔欄位放在日誌容器外。
+      mealPhotoInput = document.createElement("input");
+      mealPhotoInput.type = "file"; mealPhotoInput.accept = "image/*";
+      mealPhotoInput.className = "meal-photo-input"; mealPhotoInput.tabIndex = -1;
+      mealPhotoInput.setAttribute("aria-hidden", "true");
+      mealPhotoInput.addEventListener("change", function () {
+        var pick = mealPhotoPick, file = mealPhotoInput.files[0];
+        mealPhotoPick = null;
+        if (pick && file && mealPhotos) chooseMealPhoto(pick.meal, pick.key, file);
+      });
+      mealPhotoInput.addEventListener("cancel", function () { mealPhotoPick = null; });
+      document.body.appendChild(mealPhotoInput);
+    }
+    mealPhotoPick = { meal: meal, key: mealDraftKey(meal) };
+    mealPhotoInput.value = "";
+    if (camera) mealPhotoInput.setAttribute("capture", "environment");
+    else mealPhotoInput.removeAttribute("capture");
+    mealPhotoInput.click();
+  }
+
+  function chooseMealPhoto(meal, key, file) {
+    var draft = { loading: true };
     mealDrafts.set(key, draft);
-    refreshMealPhotos();
+    function refreshDraft() {
+      if (S.cohort && S.editing === meal && mealDraftKey(meal) === key) refreshMealPhotos();
+    }
+    refreshDraft();
     photoProcessing = photoProcessing.then(function () { return readImage(file, true); }).then(function (image) {
       if (mealDrafts.get(key) === draft) mealDrafts.set(key, { image: image });
     }, function (error) {
       if (mealDrafts.get(key) === draft) mealDrafts.set(key, { error: error.message });
-    }).then(function () {
-      if (mealDraftKey(meal) === key && S.editing === meal) refreshMealPhotos();
-    });
+    }).then(refreshDraft);
   }
 
   function commitMeal(meal, food, time, clear) {
@@ -1152,6 +1177,7 @@
     if (food) S.entry.meals[meal] = { food: food.slice(0, FLJ.LIMITS.food), time: time };
     else delete S.entry.meals[meal];
     delete S.forms.meals[meal];
+    if (mealPhotoPick && mealPhotoPick.key === key) mealPhotoPick = null;
     mealDrafts.delete(key);
     S.editing = null;
     S.entry = FLJ.cleanEntry(S.entry, S.journal, TALLY);
@@ -1302,10 +1328,14 @@
       case "lemon": e.lemon = !e.lemon; break;
       case "water": var n = Number(b.getAttribute("data-n")); e.water = e.water === n ? n - 1 : n; break;
       case "edit": S.editing = k; S.exForm = null; render("[data-form=meal] [name=food]"); return;
-      case "cancel": mealDrafts.delete(mealDraftKey(S.editing)); S.editing = null; render(); return;
+      case "cancel":
+        var draftKey = mealDraftKey(S.editing);
+        if (mealPhotoPick && mealPhotoPick.key === draftKey) mealPhotoPick = null;
+        mealDrafts.delete(draftKey); S.editing = null; render(); return;
+      case "pickMealPhoto": return openMealPhotoPicker(k, b.hasAttribute("data-camera"));
       case "removeMealPhoto":
         mealDrafts.set(mealDraftKey(k), { image: null }); refreshMealPhotos();
-        var picker = app.querySelector("[data-meal-upload]"); if (picker) picker.focus();
+        var picker = app.querySelector("[data-act=pickMealPhoto]"); if (picker) picker.focus();
         return;
       case "viewMealPhoto": return showMealPhoto(k);
       case "retryMealPhoto": return retryMealPhotos();
@@ -1353,8 +1383,6 @@
     formInput(ev);
     var up = ev.target.getAttribute("data-up");
     if (up && ev.target.files && ev.target.files[0]) return uploadPhoto(up, ev.target.files[0]);
-    var meal = ev.target.getAttribute("data-meal-upload");
-    if (meal && ev.target.files && ev.target.files[0]) return chooseMealPhoto(meal, ev.target.files[0]);
     if (ev.target.id === "extraWeek" && ev.target.value !== "") { S.extraWeeks.push(Number(ev.target.value)); render(); return; }
     var f = ev.target.getAttribute("data-field");
     if (f === "sleep.bed" || f === "sleep.wake") render(); // 更新「睡了幾小時」

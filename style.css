@@ -332,7 +332,7 @@ progress.bar::-moz-progress-bar{background:var(--green);border-radius:6px}
 .meal-photo-remove svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .meal-photo-remove:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .meal-photo-field{margin:12px 0}.meal-photo-field>b{font-size:1rem;color:var(--soft);font-weight:500}.meal-photo-field>div{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
-.meal-photo-field label{display:inline-flex;align-items:center}.meal-photo-field input{position:absolute;width:1px;height:1px;opacity:0}.meal-photo-field label:focus-within{outline:2px solid var(--green);outline-offset:2px}
+.meal-photo-input{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none}
 .meal-photo-dialog{width:min(92vw,640px);max-height:90vh;border:0;border-radius:16px;padding:16px;color:inherit}
 .meal-photo-dialog::backdrop{background:#000b}.meal-photo-dialog header{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .meal-photo-dialog img{max-width:100%;max-height:70vh;display:block;margin:8px auto;object-fit:contain}
