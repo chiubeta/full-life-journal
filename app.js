@@ -159,7 +159,7 @@
           var active = document.activeElement;
           if (previewDate === S.date && S.date !== S.maxDate && S.loaded[wkOf(S.maxDate)] &&
               !S.editing && !S.exForm && !pending[recordKey(c.id, "day", S.date)] &&
-              !(app.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) && !document.querySelector("dialog[open]")) {
+              !sleepPickerActive() && !(app.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) && !document.querySelector("dialog[open]")) {
             showDay(S.maxDate);
           } else {
             setDayEntry(S.date);
@@ -296,9 +296,11 @@
 
   function paintRefreshedDay() {
     var focus = document.activeElement;
-    S.repaintDay = app.contains(focus) && /^(INPUT|TEXTAREA|SELECT)$/.test(focus.tagName);
+    S.repaintDay = sleepPickerActive() || (app.contains(focus) && /^(INPUT|TEXTAREA|SELECT)$/.test(focus.tagName));
     if (!S.repaintDay) render();
   }
+
+  function sleepPickerActive() { return !!S.sleepPicker && app.contains(S.sleepPicker); }
 
   function showDay(date) {
     S.date = date; S.repaintDay = false;
@@ -375,7 +377,9 @@
             if (S.cohort && S.cohort.id === r.cid && S.date === r.date) S.dayBase = clone(serverEntry);
             if (result.stale && S.cohort && S.cohort.id === r.cid) {
               S.cache[r.date] = result.entry;
-              if (S.date === r.date && !dirty) { S.entry = FLJ.cleanEntry(result.entry, S.journal, TALLY); render(); }
+              if (S.screen === "day" && S.date === r.date && !dirty) {
+                S.entry = FLJ.cleanEntry(result.entry, S.journal, TALLY); paintRefreshedDay();
+              }
               S.syncNotice = "已載入較新的紀錄";
               clearTimeout(noticeTimer);
               noticeTimer = setTimeout(function () { S.syncNotice = ""; setStatus(); }, 4000);
@@ -538,7 +542,7 @@
     return [
       section("sleep", "作息", FLJ.sleepHours(e.sleep.bed, e.sleep.wake) != null),
       section("water", "喝水", e.water > 0),
-      section("meals", "餐點", j.meals.every(function (m) { return m.opt || (e.meals[m.k] && e.meals[m.k].food); })),
+      section("meals", "餐點", FLJ.mealsDone(e, j) > 0),
       section("tally", "總份數", visibleTally(j).some(function (t) { return e.tally[t.k] > 0; })),
       section("exercise", "運動", e.exercise.length > 0, true),
       section("mood", "心情", e.mood.pick || e.mood.note.trim(), true)
@@ -1014,7 +1018,7 @@
   function cSleep(e) {
     var hrs = FLJ.sleepHours(e.sleep.bed, e.sleep.wake);
     return daySectionOpen("sleep", "card") + '<div class="fox-heading"><div>' + dayHeading("sleep", "作息") +
-      (hrs != null ? '<div class="hint">睡了 <b>' + hrs + '</b> 小時</div>' : "") + '</div>' + fox("sleep") + '</div>' +
+      '<div class="hint" id="sleepHours"' + (hrs == null ? ' hidden' : '') + '>睡了 <b>' + (hrs == null ? "" : hrs) + '</b> 小時</div></div>' + fox("sleep") + '</div>' +
       '<div class="two"><label class="field"><span>昨晚睡覺</span><input type="time" data-field="sleep.bed" value="' + esc(e.sleep.bed) + '"></label>' +
       '<label class="field"><span>今早起床</span><input type="time" data-field="sleep.wake" value="' + esc(e.sleep.wake) + '"></label></div></section>';
   }
@@ -1093,7 +1097,7 @@
       var field = form.querySelector("[data-meal-photo-field]");
       if (field && m) field.outerHTML = mealPhotoEditor(m);
       watchMealPhotos();
-    } else render();
+    } else paintRefreshedDay();
   }
 
   function watchMealPhotos() {
@@ -1385,7 +1389,12 @@
     if (up && ev.target.files && ev.target.files[0]) return uploadPhoto(up, ev.target.files[0]);
     if (ev.target.id === "extraWeek" && ev.target.value !== "") { S.extraWeeks.push(Number(ev.target.value)); render(); return; }
     var f = ev.target.getAttribute("data-field");
-    if (f === "sleep.bed" || f === "sleep.wake") render(); // 更新「睡了幾小時」
+    if (f === "sleep.bed" || f === "sleep.wake") {
+      var sleep = S.entry.sleep, field = f.slice(6);
+      if (sleep[field] !== ev.target.value) { sleep[field] = ev.target.value; changed(); }
+      var hrs = FLJ.sleepHours(sleep.bed, sleep.wake), hint = document.getElementById("sleepHours");
+      if (hint) { hint.hidden = hrs == null; hint.firstElementChild.textContent = hrs == null ? "" : hrs; }
+    }
   });
 
   app.addEventListener("submit", function (ev) {
@@ -1436,8 +1445,21 @@
     }).catch(showError);
   }
 
-  app.addEventListener("focusout", function () {
+  function paintAfterInteraction() {
     if (S.repaintDay) setTimeout(function () { if (S.screen === "day" && S.repaintDay) paintRefreshedDay(); }, 0);
+  }
+  function trackSleepPicker(ev) {
+    var label = ev.target.closest("#day-sleep label.field");
+    if (label) S.sleepPicker = label;
+  }
+  // 手機的原生時間選擇器開啟時，網頁可能收不到焦點，或先收到離開焦點。
+  app.addEventListener("pointerdown", trackSleepPicker);
+  app.addEventListener("focusin", trackSleepPicker);
+  app.addEventListener("focusout", paintAfterInteraction);
+  document.addEventListener("click", function (ev) {
+    if (!S.sleepPicker || ev.target.closest("#day-sleep label.field")) return;
+    S.sleepPicker = null;
+    paintAfterInteraction();
   });
 
   document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && S.viewer) { S.viewer = null; render(); } });
