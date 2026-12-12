@@ -49,8 +49,9 @@
   function openStudent(sub) {
     go("loading");
     API.call("coachStudent", { cohortId: C.ov.cohort.id, sub: sub }).then(function (r) {
-      var map = {}; r.days.forEach(function (d) { map[d.date] = d.entry; });
-      C.st = { sub: sub, profile: r.profile || {}, entries: map, measures: r.measures.slice().sort(function (a, b) { return a.week - b.week; }), photos: r.photos, full: {} };
+      var entries = {}, mealIds = {};
+      r.days.forEach(function (d) { entries[d.date] = d.entry; if (d.mealPhotos) mealIds[d.date] = d.mealPhotos; });
+      C.st = { sub: sub, profile: r.profile || {}, entries: entries, measures: r.measures.slice().sort(function (a, b) { return a.week - b.week; }), photos: r.photos, full: {}, mealIds: mealIds, mealThumbs: {} };
       C.st.sum = C.ov.students.filter(function (s) { return s.sub === sub; })[0];
       C.st.week = Math.max(0, C.ov.week);
       go("student");
@@ -189,13 +190,87 @@
         '<span class="chip">🍽 ' + FLJ.mealsDone(e, j) + '/' + j.meals.length + '</span><span class="chip">💧 ' + e.water + '/' + CUPS + '</span>' +
         '<span class="chip">🥬 ' + (e.tally.veg || 0) + '</span>' + (mins ? '<span class="chip">🏃 ' + mins + ' 分</span>' : "") +
         (hrs != null ? '<span class="chip">😴 ' + hrs + ' 時</span>' : "") + (e.mood.pick ? '<span class="emo" title="' + esc(e.mood.pick) + '">' + (MOOD_EMOJI[e.mood.pick] || "") + '</span>' : "") + '</div>' +
-        (meals ? '<ul class="dmeals">' + meals + '</ul>' : "") +
+        (meals ? '<ul class="dmeals">' + meals + '</ul>' : "") + coachMealPhotos(ds, j) +
         (tally ? '<div class="hint">份數：' + esc(tally) + '</div>' : "") +
         (e.exercise.length ? '<div class="hint">運動：' + esc(e.exercise.map(function (x) { return (x.item || FLJ.EX_TYPES[x.type]) + (x.min ? " " + x.min + " 分" : ""); }).join("、")) + '</div>' : "") +
         (e.supplement ? '<div class="hint">營養素：' + esc(e.supplement) + '</div>' : "") +
         (e.mood.note ? '<div class="note">「' + esc(e.mood.note) + '」</div>' : "") + '</div>';
     }
     return '<section class="card"><h2>每天的紀錄</h2>' + nav + '<div class="days">' + rows + '</div></section>';
+  }
+
+  function coachMealPhotos(date, journal) {
+    var ids = C.st.mealIds[date];
+    if (!ids) return "";
+    var meals = journal.meals.filter(function (m) { return !!ids[m.k]; });
+    if (!meals.length) return "";
+    var item = C.st.mealThumbs[date];
+    var open = item && item.open;
+    var h = '<div class="coach-meal-photos"><button type="button" class="link" data-act="mealPhotos" data-date="' + date +
+      '" aria-expanded="' + !!open + '" aria-controls="coach-meal-photos-' + date + '">' + (open ? "收起餐照" : "餐照 " + meals.length + " 張") + '</button>';
+    h += '<div id="coach-meal-photos-' + date + '"' + (open ? "" : " hidden") + '>';
+    if (!open) return h + '</div></div>';
+    if (item.loading) return h + '<p class="hint" role="status">餐照載入中…</p></div></div>';
+    if (item.error) return h + '<button type="button" class="link" data-act="retryMealPhotos" data-date="' + date + '">餐照讀取失敗，點此重試</button></div></div>';
+    var shown = meals.map(function (m) {
+      var src = item.thumbs[m.k];
+      if (!src) return "";
+      return '<figure><button type="button" class="meal-thumb" data-act="viewMealPhoto" data-date="' + date + '" data-k="' + esc(m.k) +
+        '" aria-label="放大' + esc(m.name) + '餐照"><img src="' + src + '" alt="" decoding="async"></button><figcaption>' + esc(m.name) + '</figcaption></figure>';
+    }).join("");
+    return h + (shown ? '<div class="coach-meal-thumbs">' + shown + '</div>' : '<p class="hint">這天的餐照已更新或移除</p>') + '</div></div>';
+  }
+
+  function showCoachMealThumbs(date, toggle) {
+    var student = C.st, ids = student.mealIds[date];
+    if (!ids) return;
+    var item = student.mealThumbs[date] || (student.mealThumbs[date] = { open: false });
+    if (toggle) item.open = !item.open;
+    function paint() {
+      if (C.screen === "student" && C.st === student) {
+        var active = document.activeElement;
+        var focused = active && active.getAttribute("data-date") === date;
+        render();
+        if (focused) {
+          var button = app.querySelector('[data-act="mealPhotos"][data-date="' + date + '"]');
+          if (button) button.focus({ preventScroll: true });
+        }
+      }
+    }
+    if (!item.open || item.loading || item.thumbs) { paint(); return; }
+    item.loading = true; item.error = false;
+    paint();
+    API.call("coachMealPhotoThumbs", { cohortId: C.ov.cohort.id, sub: student.sub, date: date, meals: Object.keys(ids) }).then(function (r) {
+      item.thumbs = {};
+      Object.keys(ids).forEach(function (key) {
+        var raw = r.thumbs && r.thumbs[key], version = r.photoIds && r.photoIds[key];
+        if (raw && version === ids[key]) item.thumbs[key] = FLJ.safePhoto("data:image/jpeg;base64," + raw);
+      });
+    }).catch(function () { item.error = true; }).finally(function () { item.loading = false; paint(); });
+  }
+
+  function showCoachMealPhoto(date, key) {
+    var student = C.st, item = student.mealThumbs[date], cohort = C.ov.cohort;
+    if (!item || !item.thumbs || !item.thumbs[key]) return;
+    var journal = FLJ.journalFor(J.journals, FLJ.weekOf(FLJ.dayIndex(cohort.week0, date)), cohort.schedule);
+    var meal = journal && journal.meals.find(function (m) { return m.k === key; });
+    if (!meal) return;
+    var id = student.mealIds[date][key], dialog = document.createElement("dialog");
+    dialog.className = "meal-photo-dialog";
+    dialog.setAttribute("aria-label", meal.name + "餐照");
+    dialog.innerHTML = '<header><b>' + esc(FLJ.shortDate(date) + " " + meal.name) + '</b><button type="button" class="btn ghost">關閉</button></header><p role="status">載入大圖中…</p>';
+    dialog.querySelector("button").addEventListener("click", function () { dialog.close(); });
+    dialog.addEventListener("close", function () { dialog.remove(); });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    API.call("coachMealPhoto", { cohortId: cohort.id, sub: student.sub, date: date, meal: key }).then(function (r) {
+      if (!dialog.isConnected) return;
+      var src = FLJ.safePhoto("data:image/jpeg;base64," + r.data);
+      if (!src || r.photoId !== id) throw new Error("照片已更新或移除");
+      var image = document.createElement("img");
+      image.alt = meal.name + "餐照"; image.src = src;
+      dialog.querySelector("p").replaceWith(image);
+    }).catch(function () { if (dialog.isConnected) dialog.querySelector("p").textContent = "大圖暫時無法開啟，請重新開啟學生日誌後再試"; });
   }
 
   function cWeeks(cw) {
@@ -225,6 +300,7 @@
   function cPhotos() {
     var ph = C.st.photos;
     if (!ph.length) return '<section class="card"><h2>身形照片</h2><p class="hint">還沒有照片</p></section>';
+    var weeks = Array.from(new Set(ph.map(function (x) { return x.week; }))).sort(function (a, b) { return a - b; });
     var first = weeks[0], last = weeks[weeks.length - 1];
     function get(w, k) { return ph.filter(function (x) { return x.week === w && x.pose === k; })[0]; }
     function fig(w, p) {
@@ -319,6 +395,9 @@
       case "student": return openStudent(b.getAttribute("data-sub"));
       case "sort": C.sort = b.getAttribute("data-k"); render(); return;
       case "sweek": C.st.week = Number(b.getAttribute("data-w")); render(); return;
+      case "mealPhotos": return showCoachMealThumbs(b.getAttribute("data-date"), true);
+      case "retryMealPhotos": return showCoachMealThumbs(b.getAttribute("data-date"), false);
+      case "viewMealPhoto": return showCoachMealPhoto(b.getAttribute("data-date"), b.getAttribute("data-k"));
       case "view": C.viewer = { w: Number(b.getAttribute("data-w")), p: b.getAttribute("data-p") }; render(); return;
       case "closeView": C.viewer = null; render(); return;
       case "exportPeople": return exportPeople();

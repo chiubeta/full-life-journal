@@ -108,11 +108,13 @@ function getMealPhotoThumbs_(req, who) {
   var slots = req.meals.map(function (meal) { return mealPhotoSlot_(day, meal); });
   var hit = mealPhotoFind_(day), thumbs = {}, photoIds = {};
   if (!hit || !Object.keys(hit.meta).length) return { thumbs: thumbs, photoIds: photoIds };
-  var cells = mealPhotoRow_(hit.sh, hit.row).getValues()[0];
-  var photos = parse_(cells[0]) || {}, meals = (hit.entry && hit.entry.meals) || {};
+  var cells = hit.sh.getRange(hit.row, 1, 1, FLJ_MEAL_PHOTO_COL + FLJ_MEAL_PHOTO_HEADERS.length - 1).getValues()[0];
+  if (String(cells[0]) !== day.key) fail_("busy", "照片正在更新，請再試一次");
+  var photos = parse_(cells[FLJ_MEAL_PHOTO_COL - 1]) || {}, entry = parse_(cells[4]), meals = (entry && entry.meals) || {};
   req.meals.forEach(function (meal, i) {
-    if (!photos[meal] || !photos[meal].id || !meals[meal] || !meals[meal].food || !cells[slots[i]]) return;
-    thumbs[meal] = cells[slots[i]];
+    var thumb = cells[FLJ_MEAL_PHOTO_COL - 1 + slots[i]];
+    if (!photos[meal] || !photos[meal].id || !meals[meal] || !meals[meal].food || !thumb) return;
+    thumbs[meal] = thumb;
     photoIds[meal] = photos[meal].id;
   });
   return { thumbs: thumbs, photoIds: photoIds };
