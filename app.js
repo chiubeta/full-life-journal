@@ -159,7 +159,7 @@
           var active = document.activeElement;
           if (previewDate === S.date && S.date !== S.maxDate && S.loaded[wkOf(S.maxDate)] &&
               !S.editing && !S.exForm && !pending[recordKey(c.id, "day", S.date)] &&
-              !sleepPickerActive() && !(app.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) && !document.querySelector("dialog[open]")) {
+              !(app.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) && !document.querySelector("dialog[open]")) {
             showDay(S.maxDate);
           } else {
             setDayEntry(S.date);
@@ -294,13 +294,11 @@
     S.dayBase = local && local.pending ? local.base || null : clone(S.entry);
   }
 
-  function paintRefreshedDay() {
+  function paintRefreshedDay(focusSelector) {
     var focus = document.activeElement;
-    S.repaintDay = sleepPickerActive() || (app.contains(focus) && /^(INPUT|TEXTAREA|SELECT)$/.test(focus.tagName));
-    if (!S.repaintDay) render();
+    S.repaintDay = !!(S.clockPicker && S.clockPicker.open) || (app.contains(focus) && /^(INPUT|TEXTAREA|SELECT)$/.test(focus.tagName));
+    if (!S.repaintDay) render(focusSelector);
   }
-
-  function sleepPickerActive() { return !!S.sleepPicker && app.contains(S.sleepPicker); }
 
   function showDay(date) {
     S.date = date; S.repaintDay = false;
@@ -1015,12 +1013,86 @@
     return '<h2 id="day-title-' + esc(key) + '">' + esc(title) + '</h2>';
   }
 
+  var CLOCK_LABELS = { bed: "昨晚睡覺", wake: "今早起床", meal: "餐點時間" };
+
+  function clockField(field, value) {
+    var label = CLOCK_LABELS[field], text = value || "選時間";
+    return '<div class="field"><span>' + label + '</span>' +
+      '<button type="button" class="clock-field" data-act="clock" data-clock="' + field + '" aria-haspopup="dialog"' +
+      ' aria-label="' + esc(label + '，' + text) + '" value="' + esc(value) + '">' + esc(text) + '</button>' +
+      (field === "meal" ? '<input type="hidden" name="time" value="' + esc(value) + '">' : "") + '</div>';
+  }
+
+  function clockPart(value) { return ("0" + value).slice(-2); }
+
+  function clockFiveMinutes(time) {
+    return time.slice(0, 3) + clockPart(Math.floor(Number(time.slice(3)) / 5) * 5);
+  }
+
+  function clockOptions(count, step, selected) {
+    var html = "";
+    for (var i = 0; i < count; i += step) {
+      var part = clockPart(i);
+      html += '<option value="' + part + '"' + (part === selected ? ' selected' : '') + '>' + part + '</option>';
+    }
+    return html;
+  }
+
+  function updateClock(button, field, value) {
+    button.value = value;
+    button.textContent = value || "選時間";
+    button.setAttribute("aria-label", CLOCK_LABELS[field] + "，" + button.textContent);
+    if (field === "meal") {
+      button.form.elements.namedItem("time").value = value;
+      formInput({ target: button });
+      return;
+    }
+    var sleep = S.entry.sleep;
+    if (sleep[field] === value) return;
+    sleep[field] = value;
+    var hrs = FLJ.sleepHours(sleep.bed, sleep.wake), hint = document.getElementById("sleepHours");
+    if (hint) { hint.hidden = hrs == null; hint.firstElementChild.textContent = hrs == null ? "" : hrs; }
+    changed();
+  }
+
+  function openClock(button) {
+    if (S.clockPicker) return;
+    var field = button.getAttribute("data-clock"), time = FLJ.isTime(button.value) ? button.value : nowHM();
+    time = clockFiveMinutes(time);
+    var dialog = document.createElement("dialog");
+    dialog.className = "clock-dialog";
+    dialog.setAttribute("aria-labelledby", "clock-title");
+    dialog.innerHTML = '<form><h2 id="clock-title">' + CLOCK_LABELS[field] + '（24 小時制）</h2><div class="two">' +
+      '<label class="field"><span>小時</span><select name="hour">' + clockOptions(24, 1, time.slice(0, 2)) + '</select></label>' +
+      '<label class="field"><span>分鐘</span><select name="minute">' + clockOptions(60, 5, time.slice(3)) + '</select></label></div>' +
+      '<div class="actions"><button type="button" class="link" data-clock-clear>清除</button>' +
+      '<button type="button" class="btn ghost" data-clock-cancel>取消</button><button class="btn" type="submit">確定</button></div></form>';
+    function finish(value) {
+      if (app.contains(button)) updateClock(button, field, value);
+      dialog.close();
+    }
+    dialog.querySelector("[data-clock-clear]").addEventListener("click", function () { finish(""); });
+    dialog.querySelector("[data-clock-cancel]").addEventListener("click", function () { dialog.close(); });
+    dialog.querySelector("form").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var values = ev.target.elements;
+      finish(values.hour.value + ":" + values.minute.value);
+    });
+    dialog.addEventListener("close", function () {
+      S.clockPicker = null;
+      dialog.remove();
+      if (S.screen === "day" && S.repaintDay) paintRefreshedDay('[data-act="clock"][data-clock="' + field + '"]');
+    });
+    S.clockPicker = dialog;
+    document.body.appendChild(dialog);
+    dialog.showModal();
+  }
+
   function cSleep(e) {
     var hrs = FLJ.sleepHours(e.sleep.bed, e.sleep.wake);
     return daySectionOpen("sleep", "card") + '<div class="fox-heading"><div>' + dayHeading("sleep", "作息") +
       '<div class="hint" id="sleepHours"' + (hrs == null ? ' hidden' : '') + '>睡了 <b>' + (hrs == null ? "" : hrs) + '</b> 小時</div></div>' + fox("sleep") + '</div>' +
-      '<div class="two"><label class="field"><span>昨晚睡覺</span><input type="time" data-field="sleep.bed" value="' + esc(e.sleep.bed) + '"></label>' +
-      '<label class="field"><span>今早起床</span><input type="time" data-field="sleep.wake" value="' + esc(e.sleep.wake) + '"></label></div></section>';
+      '<div class="two">' + clockField("bed", e.sleep.bed) + clockField("wake", e.sleep.wake) + '</div></section>';
   }
 
   function cExtra(x, e) {
@@ -1229,11 +1301,11 @@
       var when = m.opt ? '<span class="meal-detail">可吃可不吃</span>' : "";
       var name = '<h2>' + esc(m.name) + '</h2>';
       if (S.editing === m.k) {
-        var t = x && x.time ? x.time : (isToday ? nowHM() : "");
+        var t = x ? (x.time || "") : (isToday ? clockFiveMinutes(nowHM()) : "");
         return '<form class="meal editing" data-form="meal" data-k="' + m.k + '">' +
           '<div class="meal-meta">' + name + when + '</div>' +
           '<label class="field"><span>吃了什麼</span><textarea name="food" rows="2" maxlength="' + FLJ.LIMITS.food + '">' + esc(x ? x.food : "") + '</textarea></label>' +
-          '<label class="field"><span>時間</span><input name="time" type="time" value="' + esc(t) + '"></label>' +
+          clockField("meal", t) +
           advice + mealPhotoEditor(m) +
           '<div class="actions meal-actions">' + (done ? '<button type="button" class="link meal-clear" data-act="clearMeal" data-k="' + m.k + '">清除</button>' : "") +
           '<button type="button" class="btn ghost" data-act="cancel">取消</button><button type="submit" class="btn">儲存</button></div></form>';
@@ -1331,6 +1403,7 @@
       case "backPhotos": go("photos"); return;
       case "lemon": e.lemon = !e.lemon; break;
       case "water": var n = Number(b.getAttribute("data-n")); e.water = e.water === n ? n - 1 : n; break;
+      case "clock": return openClock(b);
       case "edit": S.editing = k; S.exForm = null; render("[data-form=meal] [name=food]"); return;
       case "cancel":
         var draftKey = mealDraftKey(S.editing);
@@ -1378,8 +1451,7 @@
     var f = ev.target.getAttribute("data-field");
     if (!f) return;
     var e = S.entry, v = ev.target.value;
-    if (f === "sleep.bed" || f === "sleep.wake") e.sleep[f.slice(6)] = v;
-    else if (f === "supplement") e.supplement = v;
+    if (f === "supplement") e.supplement = v;
     else if (f === "mood.note") e.mood.note = v;
     changed();
   });
@@ -1388,13 +1460,6 @@
     var up = ev.target.getAttribute("data-up");
     if (up && ev.target.files && ev.target.files[0]) return uploadPhoto(up, ev.target.files[0]);
     if (ev.target.id === "extraWeek" && ev.target.value !== "") { S.extraWeeks.push(Number(ev.target.value)); render(); return; }
-    var f = ev.target.getAttribute("data-field");
-    if (f === "sleep.bed" || f === "sleep.wake") {
-      var sleep = S.entry.sleep, field = f.slice(6);
-      if (sleep[field] !== ev.target.value) { sleep[field] = ev.target.value; changed(); }
-      var hrs = FLJ.sleepHours(sleep.bed, sleep.wake), hint = document.getElementById("sleepHours");
-      if (hint) { hint.hidden = hrs == null; hint.firstElementChild.textContent = hrs == null ? "" : hrs; }
-    }
   });
 
   app.addEventListener("submit", function (ev) {
@@ -1448,19 +1513,7 @@
   function paintAfterInteraction() {
     if (S.repaintDay) setTimeout(function () { if (S.screen === "day" && S.repaintDay) paintRefreshedDay(); }, 0);
   }
-  function trackSleepPicker(ev) {
-    var label = ev.target.closest("#day-sleep label.field");
-    if (label) S.sleepPicker = label;
-  }
-  // 手機的原生時間選擇器開啟時，網頁可能收不到焦點，或先收到離開焦點。
-  app.addEventListener("pointerdown", trackSleepPicker);
-  app.addEventListener("focusin", trackSleepPicker);
   app.addEventListener("focusout", paintAfterInteraction);
-  document.addEventListener("click", function (ev) {
-    if (!S.sleepPicker || ev.target.closest("#day-sleep label.field")) return;
-    S.sleepPicker = null;
-    paintAfterInteraction();
-  });
 
   document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && S.viewer) { S.viewer = null; render(); } });
 

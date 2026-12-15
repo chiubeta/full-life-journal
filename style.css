@@ -37,7 +37,13 @@ h2{font-size:20px}
 .field{display:block;margin-top:10px;border:0;padding:0}
 .field>span,.field>legend{display:block;font-size:16px;color:var(--soft);margin-bottom:4px;padding:0}
 .field.inline{display:flex;align-items:center;gap:10px}.field.inline>span{margin:0;white-space:nowrap}
-input[type=text],input:not([type]),input[type=number],input[type=date],input[type=time],textarea{width:100%;min-height:44px;border:1.5px solid var(--line);border-radius:12px;padding:9px 12px;background:#fff;font-size:16px}
+input[type=text],input:not([type]),input[type=number],input[type=date],textarea,.clock-field,.clock-dialog select{width:100%;min-height:44px;border:1.5px solid var(--line);border-radius:12px;padding:9px 12px;background:#fff;font-size:16px}
+.clock-field,.clock-dialog select{font-size:18px;font-variant-numeric:tabular-nums}
+.clock-field{text-align:left}
+.clock-dialog{width:min(92vw,360px);border:0;border-radius:16px;padding:16px;color:inherit}
+.clock-dialog::backdrop{background:#0009}
+.clock-dialog .actions{flex-wrap:wrap}
+.clock-dialog .link{min-height:44px;margin-right:auto}
 textarea{resize:vertical;margin-top:8px;line-height:1.5}
 .field textarea{margin-top:0}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
