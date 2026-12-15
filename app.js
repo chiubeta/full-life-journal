@@ -417,7 +417,9 @@
       bar.id = "syncBar";
       bar.className = "sync-bar";
       bar.hidden = true;
-      bar.innerHTML = '<span role="status"></span><button type="button" class="btn ghost" hidden>重試</button>';
+      bar.innerHTML = '<span role="status"></span><span class="sync-fox-track" aria-hidden="true" hidden>' +
+        '<span class="sync-fox-line"></span>' + fox("run") + '</span>' +
+        '<button type="button" class="btn ghost" hidden>重試</button>';
       bar.lastChild.addEventListener("click", function () { retry(); retryMealPhotos(); });
       document.body.appendChild(bar);
     }
@@ -425,9 +427,10 @@
     var working = hasPending || photoPending;
     var startup = S.cachedStartup && (S.startupError || "已顯示本機日誌，背景更新中");
     bar.hidden = !working && !startup && !storageWarn && !S.syncNotice;
-    var progress = navigator.onLine === false ? "等待網路，可繼續填寫" : "同步中，可繼續填寫";
+    var progress = navigator.onLine === false ? "等待網路，可繼續填寫" : "同步中";
     var text = storageWarn || syncError || (S.cachedStartup && S.startupError) || (working ? progress : startup || S.syncNotice || "");
     if (bar.firstChild.textContent !== text) bar.firstChild.textContent = text;
+    bar.children[1].hidden = text !== "同步中";
     bar.lastChild.hidden = !syncError && !(S.cachedStartup && S.startupError);
     document.body.classList.toggle("has-pending", !bar.hidden);
   }
